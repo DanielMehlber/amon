@@ -5,8 +5,7 @@ from __future__ import annotations
 import pytest
 
 from amon.config import merge_defaults
-from amon.model import Frame
-from amon.synthetic import FPS, SyntheticVideo, write_video
+from amon.synthetic import write_video
 
 
 @pytest.fixture(scope="session")
@@ -17,23 +16,11 @@ def synthetic_video(tmp_path_factory) -> str:
 
 
 @pytest.fixture(scope="session")
-def scene() -> SyntheticVideo:
+def scene():
     """Direct (codec-free) access to synthetic frames for unit tests."""
+    from amon.synthetic import SyntheticVideo
+
     return SyntheticVideo()
-
-
-def make_frames(scene: SyntheticVideo, t0: float, t1: float):
-    """Yield synthetic frames for the time range [t0, t1)."""
-    for i in range(int(round(t0 * FPS)), int(round(t1 * FPS))):
-        t = i / FPS
-        yield Frame(index=i, timestamp=t, image=scene.frame(t, index=i))
-
-
-def calibrate(detector, scene: SyntheticVideo, duration: float = 10.0):
-    """Run a detector through the calibration phase on clean footage."""
-    for frame in make_frames(scene, 0.0, duration):
-        detector.process(frame)
-    return detector.finish_calibration()
 
 
 @pytest.fixture(scope="session")

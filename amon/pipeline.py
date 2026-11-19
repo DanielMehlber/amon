@@ -17,12 +17,15 @@ Lifecycle:
 Every frame from the video source first passes through
 :class:`~amon.preprocess.FramePreprocessor` (``preprocessing`` config).
 
-The pipeline runs until the source is exhausted or ``stop`` is set.
+The pipeline runs until the source is exhausted, ``stop`` is set, or the
+process receives SIGINT (Ctrl-C) or SIGTERM.  An interrupt closes open
+anomalies (same path as end-of-stream) before the session is finished.
 """
 
 from __future__ import annotations
 
 import logging
+import signal
 from collections import deque
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -41,6 +44,31 @@ from amon.sources import VideoSource, source_label
 from amon.worker import BackgroundWorker
 
 log = logging.getLogger("amon.pipeline")
+
+
+def _install_terminate_as_interrupt():
+    """Make SIGTERM raise KeyboardInterrupt, like Ctrl-C (SIGINT).
+
+    Returns the previous handler so it can be restored, or ``None`` when the
+    platform does not allow installing it.
+    """
+    if not hasattr(signal, "SIGTERM"):
+        return None
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+    except (OSError, ValueError):
+        return None
+    return previous
+
+
+def _restore_signal(signum, previous) -> None:
+    if previous is None or signum is None:
+        return
+    try:
+        signal.signal(signum, previous)
+    except (OSError, ValueError):
+        pass
 
 #: Length of the annotated calibration review clip.
 CALIBRATION_CLIP_SECONDS = 2.0
@@ -136,47 +164,51 @@ class Pipeline:
 
         calibrated = False
         last_t = 0.0
+        interrupted = False
+        previous_sigterm = _install_terminate_as_interrupt()
         try:
-            for frame in self.source.frames():
-                if stop is not None and stop.is_set():
-                    break
-                if max_frames is not None and frame.index >= max_frames:
-                    break
-                self._ensure_worker_alive(worker)
-                frame = self._preprocess(frame)
-                if self._frame_size is None:
-                    height, width = frame.image.shape[:2]
-                    self._frame_size = (width, height)
-                    scale = self.config.get("preprocessing", {}).get("scale", 100)
-                    log.info(
-                        "frame size %dx%d @ %.2f fps (preprocessing scale %s%%)",
-                        width,
-                        height,
-                        fps,
-                        scale,
-                    )
-                last_t = frame.timestamp
-                ring.append((frame.timestamp, frame.image))
+            try:
+                for frame in self.source.frames():
+                    if stop is not None and stop.is_set():
+                        break
+                    if max_frames is not None and frame.index >= max_frames:
+                        break
+                    self._ensure_worker_alive(worker)
+                    frame = self._preprocess(frame)
+                    if self._frame_size is None:
+                        height, width = frame.image.shape[:2]
+                        self._frame_size = (width, height)
+                        scale = self.config.get("preprocessing", {}).get("scale", 100)
+                        log.info(
+                            "frame size %dx%d @ %.2f fps (preprocessing scale %s%%)",
+                            width,
+                            height,
+                            fps,
+                            scale,
+                        )
+                    last_t = frame.timestamp
+                    ring.append((frame.timestamp, frame.image))
 
-                if not calibrated and frame.timestamp >= calibration_end:
-                    self._finish_calibration(worker, ring, fps)
-                    calibrated = True
-                if not calibrated:
-                    for detector in self.detectors:
-                        detector.process(frame)
-                    continue
+                    if not calibrated and frame.timestamp >= calibration_end:
+                        self._finish_calibration(worker, ring, fps)
+                        calibrated = True
+                    if not calibrated:
+                        for detector in self.detectors:
+                            detector.process(frame)
+                        continue
 
-                self._monitor_frame(frame, ring, worker, fps)
-            closed_at_end, discarded_at_end = self.aggregator.flush()
-            for anomaly_id in discarded_at_end:
-                self._clips.pop(anomaly_id, None)
-                self._region_timelines.pop(anomaly_id, None)
-                self._enrichment.pop(anomaly_id, None)
-                self._forget_dynamic_channel(anomaly_id)
-                worker.submit_discard(anomaly_id)
-            for event in closed_at_end:
-                self._finalize_event(event, worker, fps)
+                    self._monitor_frame(frame, ring, worker, fps)
+            except KeyboardInterrupt:
+                # Ctrl-C / SIGTERM: leave the loop, then close open anomalies
+                # the same way end-of-stream does.  A second interrupt during
+                # that close still falls through to ``finally``.
+                interrupted = True
+                log.info(
+                    "interrupt received — closing open anomalies before exit"
+                )
+            self._close_open_anomalies(worker, fps)
         finally:
+            _restore_signal(signal.SIGTERM, previous_sigterm)
             worker.close()
             self.source.close()
             db = Database(self.db_path)
@@ -189,8 +221,26 @@ class Pipeline:
                 )
             db.finish_session(self.session_id)
             db.close()
-            log.info("session %s finished", self.session_id)
+            log.info(
+                "session %s finished%s",
+                self.session_id,
+                " (interrupted)" if interrupted else "",
+            )
+        if interrupted:
+            raise KeyboardInterrupt
         return self.session_id
+
+    def _close_open_anomalies(self, worker: BackgroundWorker, fps: float) -> None:
+        """Flush the aggregator so anomalies still open become completed events."""
+        closed_at_end, discarded_at_end = self.aggregator.flush()
+        for anomaly_id in discarded_at_end:
+            self._clips.pop(anomaly_id, None)
+            self._region_timelines.pop(anomaly_id, None)
+            self._enrichment.pop(anomaly_id, None)
+            self._forget_dynamic_channel(anomaly_id)
+            worker.submit_discard(anomaly_id)
+        for event in closed_at_end:
+            self._finalize_event(event, worker, fps)
 
     def _ensure_worker_alive(self, worker: BackgroundWorker) -> None:
         """Fail fast if the background process died (otherwise the queue fills)."""

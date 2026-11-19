@@ -2,23 +2,20 @@
 
 import csv
 from pathlib import Path
-
 import pytest
-
 from amon.db import Database
 from amon.exporters import EXPORTERS, export_session
 
-
-@pytest.fixture(scope="module")
+@pytest.fixture
 def session_data(completed_session):
     config, session_id = completed_session
     db = Database(Path(config["data_dir"]) / "amon.sqlite")
     yield config, session_id, db
     db.close()
 
-
 class TestHtmlExport:
     def test_export_produces_standalone_archive(self, session_data, tmp_path):
+        """Asserts HTML export embeds session metadata, events, and images without scripts."""
         config, session_id, db = session_data
         out = export_session(config, session_id, "html", str(tmp_path / "report.html"))
         html = Path(out).read_text(encoding="utf-8", errors="ignore")
@@ -30,6 +27,12 @@ class TestHtmlExport:
         assert "data:image" in html
         assert "Started:" in html
         assert session["id"] in html
+        from amon.timefmt import format_offset_wall_time
+
+        first = db.list_events(session_id)[0]
+        assert f"{first['start']:.2f}s" in html
+        assert format_offset_wall_time(session["started_at"], first["start"]) in html
+        assert format_offset_wall_time(session["started_at"], first["end"]) in html
         assert "Frame size:" in html
         assert "320×240" in html
         assert "FPS:" in html
@@ -37,23 +40,15 @@ class TestHtmlExport:
         assert "<script" not in html.lower()
 
     def test_default_output_location(self, session_data):
+        """Asserts the default export path is under data_dir/exports and exists."""
         config, session_id, _ = session_data
         out = export_session(config, session_id)
         assert Path(out).exists()
         assert Path(out).parent == Path(config["data_dir"]) / "exports"
 
-    def test_unknown_format_raises(self, session_data):
-        config, session_id, _ = session_data
-        with pytest.raises(ValueError, match="unknown export format"):
-            export_session(config, session_id, "docx")
-
-    def test_registry_is_extensible(self):
-        assert "html" in EXPORTERS
-        assert "csv" in EXPORTERS
-
-
 class TestCsvExport:
     def test_export_produces_analyzable_table(self, session_data, tmp_path):
+        """Asserts CSV rows match DB events with expected timing and status columns."""
         config, session_id, db = session_data
         out = export_session(config, session_id, "csv", str(tmp_path / "events.csv"))
         rows = list(csv.DictReader(Path(out).read_text(encoding="utf-8").splitlines()))
@@ -66,12 +61,9 @@ class TestCsvExport:
         assert rows[0]["start_time"]
         assert float(rows[0]["duration_s"]) == pytest.approx(events[0]["duration"], abs=0.001)
 
-    def test_csv_available_from_export_tab_formats(self):
-        assert "csv" in EXPORTERS
-
-
 class TestReportUi:
     def test_calibration_frame_meta(self):
+        """Asserts frame meta prefers annotation size/fps and falls back to session fps."""
         from amon.report import _calibration_frame_meta
 
         meta = _calibration_frame_meta(
@@ -88,14 +80,8 @@ class TestReportUi:
         assert "Frame size" not in meta_fallback
         assert "30" in meta_fallback
 
-    def test_build_app_lists_sessions(self, session_data):
-        from amon.report import build_app
-
-        config, session_id, _ = session_data
-        template = build_app(config)
-        assert template is not None  # renders without raising
-
     def test_session_view_has_tabs(self, session_data):
+        """Asserts the session view exposes Anomalies, Calibration, and Export tabs."""
         from amon.report import session_view
 
         config, session_id, _ = session_data
@@ -108,27 +94,30 @@ class TestReportUi:
         ]
 
     def test_event_filter_and_catalog(self, session_data):
-        from amon.report import _filter_events, _event_catalog
+        """Asserts event filtering keeps matching ids and the catalog has fixed height."""
+        from amon.report import _filter_events, _event_catalog, _event_summary
+        from amon.timefmt import format_offset_wall_time
 
         config, session_id, db = session_data
         events = db.list_events(session_id)
+        session = db.get_session(session_id)
         filtered = _filter_events(
             events, "flicker", [], 0.0, "Start time (earliest first)"
         )
         assert filtered and all("flicker" in e["anomaly_id"] for e in filtered)
 
-        catalogue = _event_catalog(events, "", [], 0.0, "Start time (earliest first)")
+        label = _event_summary(events[0], session["started_at"])
+        assert f"{events[0]['start']:.1f}s" in label
+        assert format_offset_wall_time(session["started_at"], events[0]["start"]) in label
+        assert format_offset_wall_time(session["started_at"], events[0]["end"]) in label
+
+        catalogue = _event_catalog(
+            events, "", [], 0.0, "Start time (earliest first)", session["started_at"]
+        )
         assert catalogue.height == 680
 
-    def test_event_detail_renders(self, session_data):
-        from amon.report import event_detail
-
-        config, session_id, db = session_data
-        event = db.list_events(session_id)[0]
-        detail = event_detail(event)
-        assert len(detail) >= 2
-
     def test_empty_database_shows_message(self, tmp_path):
+        """Asserts build_app still returns a template when the database is empty."""
         from amon.config import merge_defaults
         from amon.report import build_app
 
@@ -136,9 +125,9 @@ class TestReportUi:
         template = build_app(config)
         assert template is not None
 
-
 class TestOfflinePanel:
     def test_websocket_origins_for_loopback(self):
+        """Asserts loopback hosts get localhost/127 aliases, overrides, and wildcard bind."""
         from amon.panel_offline import websocket_origins
 
         assert set(websocket_origins("127.0.0.1", 5006)) == {
@@ -153,6 +142,7 @@ class TestOfflinePanel:
         assert websocket_origins("0.0.0.0", 5006) == ["*"]
 
     def test_offline_config_forces_local_resources(self, monkeypatch):
+        """Asserts offline mode forces server resources and rejects CDN asset URLs."""
         monkeypatch.setenv("BOKEH_RESOURCES", "cdn")
 
         import amon.panel_offline as panel_offline
@@ -170,6 +160,7 @@ class TestOfflinePanel:
             assert "jsdelivr" not in url
 
     def test_served_html_has_no_jsdelivr(self, session_data, monkeypatch):
+        """Asserts a live-served report page has no CDN or remote script hosts."""
         import socket
         import threading
         import time

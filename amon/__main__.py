@@ -100,7 +100,12 @@ def _monitor(config: dict, max_frames) -> int:
     try:
         session_id = pipeline.run(max_frames=max_frames)
     except KeyboardInterrupt:
-        print("stopped by user", file=sys.stderr)
+        # run() already flushed open anomalies and finished the session.
+        session_id = pipeline.session_id
+        if session_id:
+            print(f"session {session_id} stopped by user", file=sys.stderr)
+        else:
+            print("stopped by user", file=sys.stderr)
         return 0
     print(f"session {session_id} completed")
     return 0

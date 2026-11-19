@@ -1,15 +1,14 @@
 """Tests for per-run diagnostic logging setup."""
 
 import logging
-
 from amon.logging_setup import (
     attach_session_log,
     configure_logging,
     detach_session_log,
 )
 
-
 def test_attach_session_log_writes_named_file(tmp_path):
+    """Asserts that attach_session_log creates ``{session}.log`` and writes a header line."""
     configure_logging(
         {"logging": {"console": False, "console_level": "INFO", "file_level": "INFO"}}
     )
@@ -30,8 +29,8 @@ def test_attach_session_log_writes_named_file(tmp_path):
     assert "diagnostic log:" in text
     detach_session_log()
 
-
 def test_file_debug_console_info_are_independent(tmp_path, capsys):
+    """Asserts that DEBUG goes to the session file while console stays at INFO."""
     configure_logging(
         {"logging": {"console": True, "console_level": "INFO", "file_level": "DEBUG"}}
     )
@@ -60,8 +59,8 @@ def test_file_debug_console_info_are_independent(tmp_path, capsys):
     assert "event hud/cam01/text" in captured.err
     assert "probe-below-threshold-detail" not in captured.err
 
-
 def test_session_log_uses_rotating_handler(tmp_path):
+    """Asserts that the session file handler is rotating with the configured size limits."""
     from logging.handlers import RotatingFileHandler
 
     configure_logging({"logging": {"console": False, "file_level": "INFO"}})

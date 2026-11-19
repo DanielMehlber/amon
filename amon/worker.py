@@ -151,9 +151,31 @@ class BackgroundWorker:
         self._process.join(timeout=60.0)
 
 
+def _ignore_shutdown_signals() -> None:
+    """Ignore SIGINT/SIGTERM so the parent can close anomalies and drain us.
+
+    Ctrl-C is delivered to the whole foreground process group.  If this
+    worker died immediately, finalise jobs queued after the interrupt would
+    never be written.
+    """
+    import signal
+
+    for signum in (
+        getattr(signal, "SIGINT", None),
+        getattr(signal, "SIGTERM", None),
+    ):
+        if signum is None:
+            continue
+        try:
+            signal.signal(signum, signal.SIG_IGN)
+        except (OSError, ValueError):
+            pass
+
+
 def _worker_main(
     queue: mp.Queue, db_path: str, media_dir: str, session_id: str, cfg: dict
 ) -> None:
+    _ignore_shutdown_signals()
     db = Database(db_path)
     media_root = Path(media_dir)
     gif_fps = float(cfg.get("gif_max_fps", 10.0))

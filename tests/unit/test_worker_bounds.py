@@ -1,14 +1,12 @@
 """Resource-bound checks for multi-day monitoring stability."""
 
 import queue as queue_mod
-
 import pytest
-
 from amon.model import AnomalyEvent
 from amon.worker import BackgroundWorker
 
-
 def test_worker_drops_open_jobs_when_queue_full(tmp_path):
+    """Asserts overflow open jobs are dropped without raising when the queue is full."""
     worker = BackgroundWorker(
         tmp_path / "amon.sqlite",
         tmp_path / "media",
@@ -29,8 +27,8 @@ def test_worker_drops_open_jobs_when_queue_full(tmp_path):
     # Final events degrade (DB-only retry) instead of aborting the session.
     worker.submit_event(event, [], 20.0)
 
-
 def test_worker_blocking_put_times_out(tmp_path, monkeypatch):
+    """Asserts a blocking calibration put raises RuntimeError when the queue is stalled."""
     worker = BackgroundWorker(
         tmp_path / "amon.sqlite",
         tmp_path / "media",
@@ -50,8 +48,8 @@ def test_worker_blocking_put_times_out(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="stalled"):
         worker.submit_calibration({}, {}, [], 20.0)
 
-
 def test_worker_event_degrades_to_no_frames_when_queue_full(tmp_path, monkeypatch):
+    """Asserts submit_event does not raise when the queue is full and frames must be dropped."""
     worker = BackgroundWorker(
         tmp_path / "amon.sqlite",
         tmp_path / "media",

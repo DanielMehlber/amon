@@ -11,7 +11,7 @@ from typing import List, Optional
 
 from PIL import Image, ImageDraw
 
-from amon.timefmt import format_wall_time
+from amon.timefmt import format_offset_wall_time, format_wall_time
 
 ACCENT = (198, 40, 40)
 MUTED = (158, 158, 158)
@@ -156,15 +156,23 @@ def write_html_report(
         title = html.escape(event["anomaly_id"])
         if ongoing:
             title = f"{title} <em>(ongoing)</em>"
+        session_start = session.get("started_at")
+        wall_start = html.escape(
+            format_offset_wall_time(session_start, event["start"])
+        )
         if ongoing:
             timing = (
-                f"since {event['start']:.2f}s "
+                f"since {event['start']:.2f}s ({wall_start}) "
                 f"({event['duration']:.2f}s so far), peak {event['max_intensity']:.3f} "
                 f"vs threshold {event['threshold']:.3f}"
             )
         else:
+            wall_end = html.escape(
+                format_offset_wall_time(session_start, event["end"])
+            )
             timing = (
                 f"{event['start']:.2f}s – {event['end']:.2f}s "
+                f"({wall_start} – {wall_end}), "
                 f"({event['duration']:.2f}s), peak {event['max_intensity']:.3f} "
                 f"vs threshold {event['threshold']:.3f}"
             )

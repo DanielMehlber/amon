@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
+
+from amon.timefmt import format_offset_wall_time
 
 COLUMNS = (
     "event_id",
@@ -26,9 +27,7 @@ COLUMNS = (
 def _wall_time(session_start: Optional[float], offset_s: float) -> str:
     if session_start is None:
         return ""
-    return datetime.fromtimestamp(session_start + offset_s).isoformat(
-        sep=" ", timespec="seconds"
-    )
+    return format_offset_wall_time(session_start, offset_s)
 
 
 def write_events_csv(session: dict, events: List[dict], out_path: Path) -> Path:

@@ -21,3 +21,7 @@ include = ["amon*"]
 
 [tool.setuptools.package-data]
 amon = ["*.png", "fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

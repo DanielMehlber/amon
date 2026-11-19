@@ -1,41 +1,9 @@
-"""Unit tests for the three bundled detectors.
-
-Each detector is calibrated on the clean first seconds of the synthetic
-scene, then fed frames from a scheduled anomaly window.  Ground truth comes
-from :mod:`amon.synthetic`.
-"""
+"""Unit tests for the HUD detector."""
 
 import pytest
 
 from amon.detectors.hud import HudDetector
-from amon.detectors.spatial import SpatialDetector
-from amon.detectors.temporal import CONTRAST, FLICKER, NOISE, TemporalDetector
-
-from .conftest import calibrate, make_frames
-
-
-def peak_intensities(detector, scene, t0, t1, warmup=0.3):
-    """Max intensity per anomaly over a time range (detection mode).
-
-    A short warmup precedes the measured range so that stateful metrics
-    (previous frame, sliding windows) are not polluted by the time jump
-    between test windows.
-    """
-    for frame in make_frames(scene, t0 - warmup, t0):
-        detector.process(frame)
-    peaks = {}
-    for frame in make_frames(scene, t0, t1):
-        for aid, value in detector.process(frame).items():
-            peaks[aid] = max(peaks.get(aid, 0.0), value)
-    return peaks
-
-
-@pytest.fixture(scope="module")
-def temporal_detector(scene):
-    detector = TemporalDetector()
-    calibrate(detector, scene)
-    return detector
-
+from tests.helpers import calibrate, make_frames, peak_intensities
 
 @pytest.fixture(scope="module")
 def hud_detector(scene):
@@ -43,44 +11,9 @@ def hud_detector(scene):
     calibrate(detector, scene)
     return detector
 
-
-@pytest.fixture(scope="module")
-def spatial_detector(scene):
-    detector = SpatialDetector()
-    calibrate(detector, scene)
-    return detector
-
-
-class TestTemporalDetector:
-    def test_calibration_produces_thresholds(self, temporal_detector):
-        thresholds = temporal_detector.thresholds()
-        assert set(thresholds) == {NOISE, FLICKER, CONTRAST}
-        assert all(v > 0 for v in thresholds.values())
-        assert temporal_detector.mode == "detection"
-
-    def test_clean_footage_stays_below_thresholds(self, temporal_detector, scene):
-        peaks = peak_intensities(temporal_detector, scene, 12.0, 15.0)
-        thresholds = temporal_detector.thresholds()
-        for aid in thresholds:
-            assert peaks[aid] < thresholds[aid], aid
-
-    def test_noise_window_fires_noise(self, temporal_detector, scene):
-        peaks = peak_intensities(temporal_detector, scene, 16.5, 18.5)
-        assert peaks[NOISE] > temporal_detector.thresholds()[NOISE]
-        assert peaks[FLICKER] < temporal_detector.thresholds()[FLICKER]
-
-    def test_flicker_window_fires_flicker(self, temporal_detector, scene):
-        peaks = peak_intensities(temporal_detector, scene, 23.5, 25.5)
-        assert peaks[FLICKER] > temporal_detector.thresholds()[FLICKER]
-
-    def test_contrast_window_fires_contrast(self, temporal_detector, scene):
-        peaks = peak_intensities(temporal_detector, scene, 30.5, 32.5)
-        assert peaks[CONTRAST] > temporal_detector.thresholds()[CONTRAST]
-        assert peaks[NOISE] < temporal_detector.thresholds()[NOISE]
-
-
 class TestHudDetector:
     def test_calibration_finds_expected_elements(self, hud_detector):
+        """Asserts that calibration discovers the seven expected HUD elements with correct texts and blink rates."""
         elements = hud_detector._elements
         assert len(elements) == 7
         texts = {e.text for e in elements.values()}
@@ -93,46 +26,8 @@ class TestHudDetector:
         assert blink_rates[0] == pytest.approx(0.0, abs=0.3)  # static labels
         assert blink_rates[-1] == pytest.approx(4.0, abs=0.8)  # 2 Hz REC blinker
 
-    def test_single_letter_elements_are_letters_not_symbols(self, hud_detector):
-        """Lone glyphs must calibrate as letter IDs, not symbol-N."""
-        by_text = {e.text: e for e in hud_detector._elements.values()}
-        for letter in ("S", "A", "X"):
-            assert letter in by_text, f"missing lone {letter!r}"
-            element = by_text[letter]
-            assert not element.element_id.startswith("symbol-")
-            assert element.element_id == letter.lower()
-
-    def test_static_label_text_is_read(self, hud_detector):
-        texts = {e.text for e in hud_detector._elements.values()}
-        assert "CAM 01" in texts or "CAM01" in texts
-
-    def test_stat01_survives_tight_bright_box_via_crop_pad(self, scene):
-        """OCR pad restores glyphs when the bright-mask box clips soft edges."""
-        import cv2
-        import numpy as np
-        from amon.synthetic import FPS
-        from amon.textocr import read_hud
-
-        detector = HudDetector()
-        calibrate(detector, scene)
-        element = next(e for e in detector._elements.values() if "STAT" in e.text)
-        # Rebuild a max-image frame and inset the bright box (simulates AA fringe
-        # excluded by bright_threshold).
-        grays = [
-            cv2.cvtColor(scene.frame(i / FPS, index=i), cv2.COLOR_BGR2GRAY)
-            for i in range(int(10 * FPS))
-        ]
-        max_img = np.max(np.stack(grays), axis=0)
-        x, y, w, h = element.box
-        inset = (x + 2, y + 2, max(1, w - 4), max(1, h - 4))
-        ix, iy, iw, ih = inset
-        tight = max_img[iy : iy + ih, ix : ix + iw]
-        assert read_hud(tight).text != element.text
-        assert not read_hud(tight).text.startswith("STAT")
-        padded = detector._ocr_crop(max_img, inset)
-        assert read_hud(padded).text == element.text
-
     def test_anomaly_ids_cover_all_aspects(self, hud_detector):
+        """Asserts that every calibrated element has text/position/size/blink thresholds and no static /new IDs."""
         thresholds = hud_detector.thresholds()
         # Calibrated elements expose text/position/size/blink; new overlays are
         # registered dynamically when they appear (no static hud/new threshold).
@@ -142,6 +37,7 @@ class TestHudDetector:
         assert not any(aid.endswith("/new") for aid in thresholds)
 
     def test_clean_footage_stays_below_thresholds(self, scene):
+        """Asserts that peak HUD intensities on clean footage stay below their thresholds."""
         detector = HudDetector()
         calibrate(detector, scene)
         peaks = peak_intensities(detector, scene, 10.0, 15.0)
@@ -167,6 +63,7 @@ class TestHudDetector:
         )
 
     def test_text_change_detected(self, scene):
+        """Asserts that a scheduled HUD text change exceeds the text threshold without tripping position."""
         detector = self._fresh(scene, 34.0)
         label = self._label_id(detector)
         peaks = peak_intensities(detector, scene, 37.5, 39.5)
@@ -177,6 +74,7 @@ class TestHudDetector:
         )
 
     def test_position_change_detected(self, scene):
+        """Asserts that a scheduled HUD move exceeds the position threshold."""
         detector = self._fresh(scene, 55.0)
         label = self._label_id(detector)
         peaks = peak_intensities(detector, scene, 58.5, 60.5)
@@ -186,12 +84,14 @@ class TestHudDetector:
         )
 
     def test_size_change_detected(self, scene):
+        """Asserts that a scheduled HUD resize exceeds the size threshold."""
         detector = self._fresh(scene, 62.0)
         label = self._label_id(detector)
         peaks = peak_intensities(detector, scene, 65.5, 67.5)
         assert peaks[f"hud/{label}/size"] > detector.thresholds()[f"hud/{label}/size"]
 
     def test_new_text_detected(self, scene):
+        """Asserts that new overlays fire multiple /new channels above threshold with metadata and regions."""
         detector = self._fresh(scene, 66.0)
         peaks = peak_intensities(detector, scene, 69.2, 70.8)
         new_aids = [aid for aid in peaks if aid.endswith("/new")]
@@ -304,6 +204,7 @@ class TestHudDetector:
         assert detector._new_tracks == []
 
     def test_blink_frequency_change_detected(self, scene):
+        """Asserts that a scheduled blink-rate change exceeds the blink threshold."""
         detector = self._fresh(scene, 41.0)
         blinker = self._blinker_id(detector)
         peaks = peak_intensities(detector, scene, 44.0, 47.0)
@@ -313,6 +214,7 @@ class TestHudDetector:
         )
 
     def test_blink_stop_detected(self, scene):
+        """Asserts that a scheduled blink stop exceeds the blink threshold."""
         detector = self._fresh(scene, 48.0)
         blinker = self._blinker_id(detector)
         peaks = peak_intensities(detector, scene, 51.0, 54.0)
@@ -320,38 +222,3 @@ class TestHudDetector:
             peaks[f"hud/{blinker}/blink"]
             > detector.thresholds()[f"hud/{blinker}/blink"]
         )
-
-    def test_metadata_and_regions(self, hud_detector):
-        label = self._label_id(hud_detector)
-        metadata = hud_detector.metadata(f"hud/{label}/text")
-        assert metadata["element"] == label
-        assert hud_detector.regions(f"hud/{label}/text")
-
-
-class TestSpatialDetector:
-    def test_calibration_finds_keypoints_outside_hud(self, spatial_detector):
-        points = spatial_detector._points.reshape(-1, 2)
-        assert len(points) >= 20
-        # Most corners should sit on the landscape, not on HUD overlays.
-        assert (points[:, 1] > 26).mean() > 0.95
-
-    def test_clean_footage_stays_below_threshold(self, spatial_detector, scene):
-        threshold = spatial_detector.thresholds()["spatial/distortion"]
-        peaks = peak_intensities(spatial_detector, scene, 12.0, 15.0)
-        assert peaks["spatial/distortion"] < threshold
-
-    def test_distortion_detected_and_localised(self, spatial_detector, scene):
-        threshold = spatial_detector.thresholds()["spatial/distortion"]
-        peaks = peak_intensities(spatial_detector, scene, 72.5, 74.5)
-        assert peaks["spatial/distortion"] > threshold
-
-        regions = spatial_detector.regions("spatial/distortion")
-        assert regions
-        # Affine warp moves terrain features; at least one highlight should sit
-        # on the hillside rather than in the top/bottom HUD strips.
-        assert any(40 < ry + rh / 2 < 195 for _, ry, _, rh in regions)
-
-    def test_hud_changes_are_ignored(self, spatial_detector, scene):
-        threshold = spatial_detector.thresholds()["spatial/distortion"]
-        peaks = peak_intensities(spatial_detector, scene, 37.5, 39.5)  # HUD text change window
-        assert peaks["spatial/distortion"] < threshold

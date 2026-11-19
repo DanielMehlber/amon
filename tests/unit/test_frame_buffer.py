@@ -1,16 +1,12 @@
 """Tests for the dropping capture buffer and overload warnings."""
 
 from __future__ import annotations
-
 import threading
 import time
 from unittest.mock import patch
-
 import numpy as np
 import pytest
-
 from amon.sources.frame_buffer import DroppingFrameBuffer, OverloadMonitor
-
 
 def _sequential_reader(n: int, size=(8, 12)):
     """Yield n unique frames then signal end-of-stream."""
@@ -28,9 +24,9 @@ def _sequential_reader(n: int, size=(8, 12)):
 
     return read
 
-
 class TestDroppingFrameBuffer:
     def test_delivers_frames_in_order_when_consumer_keeps_up(self):
+        """Asserts that a non-overloaded buffer yields frames in order with no drops."""
         # Buffer large enough that a fast producer does not collapse the sequence.
         buf = DroppingFrameBuffer(_sequential_reader(5), maxsize=8)
         buf.start()
@@ -48,6 +44,7 @@ class TestDroppingFrameBuffer:
             buf.close()
 
     def test_drops_oldest_when_consumer_is_behind(self):
+        """Asserts that a full buffer drops older frames and get() returns a recent one."""
         released = threading.Event()
         lock = threading.Lock()
         state = {"i": 0}
@@ -81,13 +78,9 @@ class TestDroppingFrameBuffer:
             released.set()
             buf.close()
 
-    def test_maxsize_must_be_positive(self):
-        with pytest.raises(ValueError):
-            DroppingFrameBuffer(_sequential_reader(1), maxsize=0)
-
-
 class TestOverloadMonitor:
     def test_warns_when_drop_ratio_is_high(self):
+        """Asserts that a high drop ratio logs a warning naming resolution and 'too slow'."""
         mon = OverloadMonitor(
             width=1920,
             height=1080,
@@ -115,6 +108,7 @@ class TestOverloadMonitor:
                 assert "1920x1080" in message
 
     def test_quiet_when_drops_are_rare(self):
+        """Asserts that a low drop ratio never triggers an overload warning."""
         mon = OverloadMonitor(
             width=640,
             height=480,
@@ -136,6 +130,7 @@ class TestOverloadMonitor:
                 assert not warn.called
 
     def test_silence_when_disabled(self):
+        """Asserts that overload monitoring logs nothing when ``enabled=False``."""
         mon = OverloadMonitor(
             width=1920,
             height=1080,

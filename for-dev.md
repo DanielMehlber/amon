@@ -236,10 +236,17 @@ base64-embedded media - a single self-contained file.
 - `amon/synthetic.py` generates a deterministic video with a known
   anomaly schedule (`SCHEDULE`, `EXPECTED_EVENTS`), covering every
   anomaly type plus an overlapping flicker+noise scenario.
-- `tests/test_detectors.py` - per-detector unit tests (calibration,
-  threshold behaviour, edge cases) on codec-free synthetic frames.
-- `tests/test_e2e.py` - full pipeline runs against the encoded video and
-  verifies events, timing, suppression, database contents and media.
+- Tests live under three categories (run any subset with
+  `python -m pytest tests/<category>`):
+  - `tests/e2e/` — full pipeline against the encoded video (events,
+    timing, suppression, DB, media). Prefer these for specification /
+    Prüfungsvorschrift mapping.
+  - `tests/unit/` — focused module tests (detectors, sources,
+    aggregation, export, …), including intentional overlap with e2e
+    functional coverage.
+  - `tests/bugs/` — narrow regression locks for past failure modes.
+- Shared fixtures live in `tests/conftest.py`; helpers in
+  `tests/helpers.py`.
 - Run everything with `python -m pytest`.
 
 ## Portable offline distribution

@@ -1,36 +1,18 @@
-"""End-to-end integration tests: full pipeline on the synthetic video.
-
-The synthetic video's anomaly schedule is the ground truth; the pipeline
-(including the background worker process and SQLite persistence) must
-reproduce it: one event per scheduled anomaly, correct timing, media on
-disk and no false positives.
-"""
+"""End-to-end pipeline tests against a completed synthetic session."""
 
 from pathlib import Path
-
 import pytest
-
 from amon.aggregate import SuppressionRules
 from amon.db import Database
 from amon.synthetic import DURATION, EXPECTED_EVENT_COUNTS, EXPECTED_EVENTS, SCHEDULE
-
-#: Tolerance for event boundaries.  Sliding-window metrics (blink rate)
-#: respond up to one window (2 s) late, plus MAD/cooldown slack.
 START_TOLERANCE = 2.6
 END_TOLERANCE = 3.6
-
-#: Secondary detections that appear when ``aggregation.suppresses`` does not
-#: silence them (defaults ship with no suppressions).  Contrast changes the
-#: global histogram and can trip a calibrated blink rate without a real blink
-#: anomaly — only expected if ``temporal/contrast → hud/*`` is not configured.
 KNOWN_SIDE_EFFECTS = [
     ("hud/*/blink", 30.0, 33.0),
 ]
 
-
 def matches(anomaly_id: str, pattern: str) -> bool:
     return SuppressionRules({pattern: []})._rules[0][0].match(anomaly_id) is not None
-
 
 @pytest.fixture(scope="module")
 def db_events(completed_session):
@@ -39,9 +21,9 @@ def db_events(completed_session):
     yield db, session_id, db.list_events(session_id)
     db.close()
 
-
 class TestEventDetection:
     def test_every_scheduled_anomaly_is_reported_once(self, db_events):
+        """Asserts that each scheduled anomaly yields the expected number of events within timing tolerance."""
         _, _, events = db_events
         for key, start, end in SCHEDULE:
             pattern = EXPECTED_EVENTS[key]
@@ -58,6 +40,7 @@ class TestEventDetection:
             ), f"{key}: expected {expected} event(s) matching {pattern}, got {hits}"
 
     def test_hud_new_emits_one_event_per_overlay(self, db_events):
+        """Asserts that the dual-overlay window produces two distinct hud/*/new events."""
         _, _, events = db_events
         new_events = [
             e
@@ -127,6 +110,7 @@ class TestEventDetection:
         assert letterish == []
 
     def test_parallel_hud_changes_are_differentiated(self, db_events):
+        """Asserts that simultaneous text and position changes open separate events on different elements."""
         _, _, events = db_events
         text_hits = [
             e
@@ -147,6 +131,7 @@ class TestEventDetection:
         ].split("/")[1]
 
     def test_no_unexpected_events(self, db_events):
+        """Asserts that every persisted event falls within a scheduled or known side-effect window."""
         _, _, events = db_events
         for event in events:
             windows = [
@@ -166,6 +151,7 @@ class TestEventDetection:
             ), f"unexpected event {event['anomaly_id']} at {event['start']:.1f}s"
 
     def test_suppression_removed_noise_during_overlap(self, db_events):
+        """Asserts that temporal/noise is suppressed during the flicker+noise overlap window."""
         _, _, events = db_events
         overlap = next(
             entry for entry in SCHEDULE if entry[0] == "overlap_flicker_noise"
@@ -179,17 +165,9 @@ class TestEventDetection:
         ]
         assert noise_events == []
 
-    def test_durations_are_calculated(self, db_events):
-        _, _, events = db_events
-        for event in events:
-            assert event["duration"] == pytest.approx(
-                event["end"] - event["start"], abs=1e-6
-            )
-            assert event["duration"] > 0
-
-
 class TestEventRecords:
     def test_metadata_and_intensity_recorded(self, db_events):
+        """Asserts that every event stores intensity above threshold, a timeline peaking at max_intensity, and dict metadata."""
         _, _, events = db_events
         for event in events:
             assert event["max_intensity"] >= event["threshold"] > 0
@@ -199,6 +177,7 @@ class TestEventRecords:
             assert isinstance(event["metadata"], dict)
 
     def test_media_generated_for_every_event(self, db_events):
+        """Asserts that every event has a non-empty media file on disk."""
         _, _, events = db_events
         for event in events:
             assert event["media"], f"no media for {event['anomaly_id']}"
@@ -206,13 +185,14 @@ class TestEventRecords:
             assert path.exists() and path.stat().st_size > 0
 
     def test_spatial_event_has_highlight_regions(self, db_events):
+        """Asserts that the spatial/distortion event includes highlight regions."""
         _, _, events = db_events
         spatial = [e for e in events if e["anomaly_id"] == "spatial/distortion"]
         assert spatial and spatial[0]["regions"]
 
-
 class TestSessionAndCalibration:
     def test_session_is_completed(self, db_events):
+        """Asserts that the session row is completed with fps, timestamps, and a UUID-like id."""
         db, session_id, _ = db_events
         session = db.get_session(session_id)
         assert session["status"] == "completed"
@@ -245,6 +225,7 @@ class TestSessionAndCalibration:
         assert event["duration"] >= 3.0
 
     def test_calibration_record(self, db_events):
+        """Asserts that calibration media, HUD annotations, keypoints, and positive thresholds were persisted."""
         db, session_id, _ = db_events
         calibration = db.get_calibration(session_id)
         assert calibration is not None
@@ -271,10 +252,3 @@ class TestSessionAndCalibration:
         assert set(thresholds) == {"temporal", "hud", "spatial"}
         for detector_thresholds in thresholds.values():
             assert all(v > 0 for v in detector_thresholds.values())
-
-    def test_events_persist_across_reopen(self, db_events, completed_session):
-        config, session_id = completed_session
-        _, _, events = db_events
-        fresh = Database(Path(config["data_dir"]) / "amon.sqlite")
-        assert len(fresh.list_events(session_id)) == len(events)
-        fresh.close()

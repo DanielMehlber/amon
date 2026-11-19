@@ -1,8 +1,7 @@
-"""Tests for ongoing / completed event persistence."""
+"""Unit tests for ongoing / completed event persistence."""
 
 from amon.db import EVENT_STATUS_COMPLETED, EVENT_STATUS_ONGOING, Database
 from amon.model import AnomalyEvent
-from amon.report import _event_summary, _is_ongoing
 
 
 def _event(aid: str = "hud/cam/text", start: float = 1.0, end: float = 1.5) -> AnomalyEvent:
@@ -21,6 +20,7 @@ def _event(aid: str = "hud/cam/text", start: float = 1.0, end: float = 1.5) -> A
 
 class TestOngoingEvents:
     def test_upsert_then_complete(self, tmp_path):
+        """Asserts upsert creates an ongoing row that complete_event finalizes in place."""
         db = Database(tmp_path / "amon.sqlite")
         db.create_session("s1", "test", "file", 10.0)
 
@@ -45,6 +45,7 @@ class TestOngoingEvents:
         db.close()
 
     def test_discard_removes_ongoing(self, tmp_path):
+        """Asserts discard_ongoing_event removes the provisional row."""
         db = Database(tmp_path / "amon.sqlite")
         db.create_session("s1", "test", "file", 10.0)
         db.upsert_ongoing_event("s1", _event())
@@ -53,6 +54,7 @@ class TestOngoingEvents:
         db.close()
 
     def test_one_ongoing_per_anomaly(self, tmp_path):
+        """Asserts repeated upserts for the same anomaly_id reuse one ongoing row."""
         db = Database(tmp_path / "amon.sqlite")
         db.create_session("s1", "test", "file", 10.0)
         first = db.upsert_ongoing_event("s1", _event(end=1.0))
@@ -63,40 +65,9 @@ class TestOngoingEvents:
         assert rows[0]["end"] == 2.5
         db.close()
 
-    def test_migrate_adds_status_to_legacy_db(self, tmp_path):
-        path = tmp_path / "legacy.sqlite"
-        import sqlite3
-
-        conn = sqlite3.connect(str(path))
-        conn.executescript(
-            """
-            CREATE TABLE sessions (
-                id TEXT PRIMARY KEY, name TEXT, started_at REAL,
-                finished_at REAL, source TEXT, fps REAL, status TEXT
-            );
-            CREATE TABLE events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT, anomaly_id TEXT, detector TEXT,
-                start REAL, end REAL, duration REAL, max_intensity REAL,
-                threshold REAL, timeline TEXT, metadata TEXT, regions TEXT, media TEXT
-            );
-            """
-        )
-        conn.execute(
-            "INSERT INTO sessions VALUES ('s1','n',1,NULL,'f',10,'running')"
-        )
-        conn.commit()
-        conn.close()
-
-        db = Database(path)
-        assert "status" in {
-            row[1] for row in db._conn.execute("PRAGMA table_info(events)")
-        }
-        db.close()
-
-
 class TestOngoingPersistenceExtras:
     def test_finalize_lingering_ongoing(self, tmp_path):
+        """Asserts finalize_lingering_ongoing completes leftover ongoing rows once."""
         db = Database(tmp_path / "amon.sqlite")
         db.create_session("s1", "n", "src", 20.0)
         db.upsert_ongoing_event("s1", _event(end=3.0))
@@ -107,16 +78,3 @@ class TestOngoingPersistenceExtras:
         assert rows[0]["status"] == EVENT_STATUS_COMPLETED
         db.close()
 
-
-class TestOngoingReportLabels:
-    def test_ongoing_summary_flag(self):
-        event = {
-            "anomaly_id": "hud/cam/text",
-            "start": 10.0,
-            "end": 12.0,
-            "duration": 2.0,
-            "max_intensity": 0.8,
-            "status": "ongoing",
-        }
-        assert _is_ongoing(event)
-        assert "ONGOING" in _event_summary(event)

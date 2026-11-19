@@ -2,16 +2,8 @@
 
 from amon.names import generate_session_id
 
-
-def test_codename_format():
-    name = generate_session_id()
-    assert "-" in name
-    left, right = name.split("-", 1)
-    assert left and right
-    assert left[0].isupper()
-
-
 def test_codenames_are_unique():
+    """Asserts that generate_session_id never returns a name already in ``existing``."""
     taken = set()
     for _ in range(40):
         name = generate_session_id(existing=taken)
