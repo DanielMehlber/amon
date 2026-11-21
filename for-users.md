@@ -7,6 +7,9 @@ timestamps, intensity measurements and a GIF as visual evidence.  Results
 are reviewed in the browser and can be exported as a standalone HTML
 archive.  Everything runs fully offline.
 
+German illustrated handbook (Markdown → printable HTML/PDF):
+[docs/nutzerhandbuch/](docs/nutzerhandbuch/).
+
 ## Installation
 
 ### Developer / connected machine
@@ -51,6 +54,7 @@ Generate the synthetic demo video and monitor it:
 python -m amon synth test-video.avi
 python -m amon monitor test.yaml
 python -m amon report test.yaml     # opens the browser UI
+python -m amon tune test.yaml       # adjust settings with a live preview
 ```
 
 For live capture-card / USB adapter input use `stream.yaml` instead
@@ -68,6 +72,7 @@ Two ready-made configs ship with the project:
 | File | Purpose |
 |---|---|
 | `test.yaml` | File source — synthetic / recorded `test-video.avi` |
+| `tune.yaml` | File source — clean synthetic clip for the configuration tool |
 | `stream.yaml` | Live video input (USB adapter, capture card, webcam) |
 
 All behaviour is controlled by the YAML file you pass to the CLI. The most
@@ -179,6 +184,47 @@ behind wall-clock time, frames are skipped to catch up and the same
 overload warning can fire (`warn_on_dropped_frames: false` silences it).
 With `realtime: false` (default), the file is processed as fast as
 possible and `processing_fps` skips are intentional — they do not warn.
+
+## Tuning the configuration
+
+Good settings depend on the environment — how bright the overlays are,
+how much texture the background has.  Instead of editing YAML and running
+a session to see the result, open the tuning UI:
+
+```bash
+python -m amon synth test-video-clean.avi --clean
+python -m amon tune tune.yaml           # or stream.yaml / test.yaml; --port changes 5007
+```
+
+`tune.yaml` points at a 30 s anomaly-free clip (`--clean`), so the preview
+shows stable HUD text and tracking points instead of the demo schedule.
+The left side has the settings, grouped by what they affect; the right
+side shows the live video annotated exactly like the calibration review
+in the report — blue boxes with the text that was read and the measured
+blink rate, green dots for the tracked background points.  The settings
+column scrolls on its own; the preview stays fixed.  Moving a slider
+recalibrates with the new value, so the effect is visible after about a
+second.  Hover the question mark next to a slider to see what the value
+does and which configuration key it writes.
+
+| Group | Affects |
+|---|---|
+| Video source | Live capture device for the preview; written to `video_source` on save. File sources stay in the YAML. |
+| Image preparation | `preprocessing` — size, brightness, contrast, rotation. Applies to everything downstream. |
+| HUD element detection | Which bright areas become a HUD element, and how glyphs are grouped into one box. |
+| Text recognition | Whether an overlay is read as text or kept as `symbol-N`. |
+| Background tracking | How many background points are tracked, and how far they stay away from overlays. |
+
+**Save** at the bottom of the page asks whether to overwrite the file you
+opened or to write a new one (`<name>-tuned.yaml` by default).  Only the
+tuned values are merged into the document — including a selected live
+capture device as `video_source`; if none was chosen, an existing file
+source is left alone — but comments are lost when a file is rewritten,
+which is why a new file is the default.  Sensitivity (`tolerance`) is not
+part of the UI; edit that in the YAML.
+
+A capture device can only be opened by one process at a time, so stop a
+running `monitor` session before tuning a live input (and vice versa).
 
 ## Running a monitoring session
 

@@ -23,6 +23,9 @@ WIDTH, HEIGHT = 320, 240
 FPS = 20.0
 DURATION = 114.0
 
+#: Length of a clean (anomaly-free) clip — long enough to loop while tuning.
+CLEAN_DURATION = 30.0
+
 #: Infrared landscape photograph shipped next to this module (package data).
 BACKGROUND_IMAGE = Path(__file__).resolve().with_name("infrared-landscape.png")
 
@@ -163,8 +166,14 @@ def cycle_hud_visible(t: float) -> bool:
 class SyntheticVideo:
     """Renders frames of the synthetic scene for any timestamp."""
 
-    def __init__(self, seed: int = 7, background_path: Optional[Union[str, Path]] = None):
+    def __init__(
+        self,
+        seed: int = 7,
+        background_path: Optional[Union[str, Path]] = None,
+        anomalies: bool = True,
+    ):
         self.seed = seed
+        self.anomalies = anomalies
         path = Path(background_path) if background_path else BACKGROUND_IMAGE
         self.background = self._load_background(path)
 
@@ -192,6 +201,8 @@ class SyntheticVideo:
 
     def active(self, t: float) -> Set[str]:
         """Anomaly keys scheduled to be active at time ``t``."""
+        if not self.anomalies:
+            return set()
         return {key for key, start, end in SCHEDULE if start <= t < end}
 
     @staticmethod
@@ -352,14 +363,27 @@ class SyntheticVideo:
         return img
 
 
-def write_video(path: str, seed: int = 7, duration: float = DURATION, fps: float = FPS) -> str:
-    """Write the synthetic video to ``path`` (.avi uses MJPG, .mp4 uses mp4v)."""
+def write_video(
+    path: str,
+    seed: int = 7,
+    duration: Optional[float] = None,
+    fps: float = FPS,
+    anomalies: bool = True,
+) -> str:
+    """Write the synthetic video to ``path`` (.avi uses MJPG, .mp4 uses mp4v).
+
+    With ``anomalies=False`` the clip keeps the baseline HUD and sensor
+    character but never injects the :data:`SCHEDULE` events — useful as a
+    calm source while tuning the configuration.
+    """
+    if duration is None:
+        duration = DURATION if anomalies else CLEAN_DURATION
     fourcc_name = "mp4v" if str(path).lower().endswith(".mp4") else "MJPG"
     fourcc = cv2.VideoWriter_fourcc(*fourcc_name)
     writer = cv2.VideoWriter(str(path), fourcc, fps, (WIDTH, HEIGHT))
     if not writer.isOpened():
         raise RuntimeError(f"cannot open video writer for {path}")
-    video = SyntheticVideo(seed)
+    video = SyntheticVideo(seed, anomalies=anomalies)
     try:
         for i in range(int(round(duration * fps))):
             writer.write(video.frame(i / fps, index=i))

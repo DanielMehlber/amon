@@ -82,6 +82,16 @@ Weitere detektorspezifische Parameter (Suchfenster, Mindestflächen,
 Unterdrückungsregeln usw.) sind konfigurierbar, soweit der Einsatzort
 das verlangt.
 
+### 4.3 Einstellung mit Rückmeldung
+
+Die wesentlichen umgebungsabhängigen Parameter (Vorverarbeitung,
+Erkennung und Textlesung der HUD-Elemente, Hintergrund-Tracking) müssen
+ohne Probelauf einstellbar sein: über eine Oberfläche, die den
+anliegenden Videostream fortlaufend so annotiert wie den
+Kalibrierungsnachweis aus Abschnitt 5 und jede Parameteränderung
+unmittelbar darin sichtbar macht. Das Ergebnis ist als
+Konfigurationsdatei speicherbar.
+
 ---
 
 ## 5. Kalibrierung

@@ -20,7 +20,12 @@ from typing import List, Optional
 import panel as pn
 
 from amon.db import Database
-from amon.panel_offline import configure_offline_panel, websocket_origins
+from amon.panel_offline import (
+    button_style,
+    configure_offline_panel,
+    websocket_origins,
+    widget_caption,
+)
 from amon.plots import intensity_figure
 from amon.timefmt import format_offset_wall_time, format_wall_time
 
@@ -65,21 +70,6 @@ _PENDING_CSS = f"""
     vertical-align: middle;
 }}
 """
-
-
-def _widget_caption(text: str) -> dict:
-    """Caption kwarg compatible with Panel ``label`` (1.9+) and ``name`` (older)."""
-    # Panel 1.9+ deprecates Widget.name in favour of Widget.label.
-    if "label" in pn.widgets.Widget.param:
-        return {"label": text}
-    return {"name": text}
-
-
-def _button_style(style: str = "primary") -> dict:
-    """Button style kwarg: ``color`` on Panel 1.9+, ``button_type`` on older."""
-    if "color" in pn.widgets.Button.param:
-        return {"color": style}
-    return {"button_type": style}
 
 
 def _session_label(session: dict) -> str:
@@ -300,25 +290,25 @@ def events_tab(
     max_duration = max([e["duration"] for e in events] + [1.0])
 
     search = pn.widgets.TextInput(
-        **_widget_caption("Search"),
+        **widget_caption("Search"),
         placeholder="Filter by anomaly or detector…",
         sizing_mode="stretch_width",
     )
     type_filter = pn.widgets.MultiChoice(
-        **_widget_caption("Anomaly type"),
+        **widget_caption("Anomaly type"),
         options=types,
         value=[],
         sizing_mode="stretch_width",
     )
     min_duration = pn.widgets.FloatSlider(
-        **_widget_caption("Min duration (s)"),
+        **widget_caption("Min duration (s)"),
         start=0.0,
         end=max_duration,
         step=0.1,
         value=0.0,
     )
     sort_by = pn.widgets.Select(
-        **_widget_caption("Sort by"),
+        **widget_caption("Sort by"),
         options=list(SORT_OPTIONS),
         value="Start time (earliest first)",
     )
@@ -332,8 +322,8 @@ def events_tab(
     )
 
     export_button = pn.widgets.Button(
-        **_widget_caption("Export events as CSV"),
-        **_button_style("primary"),
+        **widget_caption("Export events as CSV"),
+        **button_style("primary"),
         width=200,
     )
     export_status = pn.pane.Markdown("")
@@ -454,10 +444,10 @@ def export_tab(config: dict, session_id: str) -> pn.Column:
     from amon.exporters import EXPORTERS, export_session
 
     format_select = pn.widgets.Select(
-        **_widget_caption("Format"), options=list(EXPORTERS)
+        **widget_caption("Format"), options=list(EXPORTERS)
     )
     button = pn.widgets.Button(
-        **_widget_caption("Export report"), **_button_style("primary")
+        **widget_caption("Export report"), **button_style("primary")
     )
     status = pn.pane.Markdown("")
 
@@ -548,7 +538,7 @@ def build_app(config: dict):
 
     options = {_session_label(s): s["id"] for s in sessions}
     session_select = pn.widgets.Select(
-        **_widget_caption("Monitoring session"), options=options, width=400
+        **widget_caption("Monitoring session"), options=options, width=400
     )
     template.main.append(
         pn.Column(

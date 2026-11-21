@@ -9,6 +9,10 @@ Call :func:`configure_offline_panel` once before building or serving the
 report.  It forces Bokeh/Panel into **server** resource mode (assets
 served from the local Panel process), uses the Bootstrap design (fully
 bundled in the Panel wheel), and injects a system-font stylesheet.
+
+The module also holds the few small widget helpers shared by the report
+and the tuning UI, so neither has to deal with Panel version differences
+itself.
 """
 
 from __future__ import annotations
@@ -58,6 +62,47 @@ def configure_offline_panel(report_config: Optional[Dict[str, Any]] = None) -> N
         pn.config.global_css.append(_OFFLINE_CSS)
 
     _CONFIGURED = True
+
+
+def widget_caption(text: str) -> dict:
+    """Caption kwarg compatible with Panel ``label`` (1.9+) and ``name`` (older)."""
+    import panel as pn
+
+    # Panel 1.9+ deprecates Widget.name in favour of Widget.label.
+    if "label" in pn.widgets.Widget.param:
+        return {"label": text}
+    return {"name": text}
+
+
+def button_style(style: str = "primary") -> dict:
+    """Button style kwarg: ``color`` on Panel 1.9+, ``button_type`` on older."""
+    import panel as pn
+
+    if "color" in pn.widgets.Button.param:
+        return {"color": style}
+    return {"button_type": style}
+
+
+def help_icon(text: str):
+    """A question-mark icon that reveals ``text`` on hover.
+
+    Sliders cannot carry a description on every supported Panel version,
+    so the explanation lives in a separate icon next to the widget.
+    ``text`` may contain HTML (``<code>``, ``<br>``); the Markdown fallback
+    maps those tags to a readable equivalent.  Falls back to plain text
+    when ``TooltipIcon`` is unavailable.
+    """
+    import panel as pn
+
+    tooltip = getattr(pn.widgets, "TooltipIcon", None)
+    if tooltip is None:  # pragma: no cover - depends on the Panel version
+        md = (
+            text.replace("<code>", "`")
+            .replace("</code>", "`")
+            .replace("<br>", "  \n")
+        )
+        return pn.pane.Markdown(f"*{md}*", margin=(0, 8))
+    return tooltip(value=text, align="center", margin=(0, 0, 0, 4))
 
 
 def websocket_origins(

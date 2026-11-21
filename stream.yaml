@@ -1,8 +1,11 @@
 # AMON live video-input configuration (USB capture adapter, capture card, …).
 #
-# Adjust ``device`` to the OS index or path (e.g. 0 or /dev/video0).
-# Native resolution and FPS are auto-detected.  Image transforms live under
-# ``preprocessing`` (scale / rotate / brightness / contrast).
+# Prefer selecting the capture device in the tuning UI
+# (``python -m amon tune stream.yaml`` → Videoquelle); saving writes
+# ``video_source`` here.  ``device`` may also be set by hand (0, 1, … or
+# /dev/video0).  Native resolution and FPS are auto-detected.  Image
+# transforms live under ``preprocessing`` (scale / rotate / brightness /
+# contrast).
 #
 #   python -m amon monitor stream.yaml
 #   python -m amon report stream.yaml

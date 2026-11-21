@@ -27,6 +27,9 @@ Report UI (Panel, report.py) ◀── reads ── SQLite + media files ── 
 - `amon/db.py` - SQLite persistence (sessions, calibrations, events).
 - `amon/report.py`, `amon/panel_offline.py`, `amon/exporters.py`, `amon/plots.py` -
   Panel UI (with explicit offline resource configuration), standalone HTML export.
+- `amon/settings.py`, `amon/preview.py`, `amon/tune.py` - the configuration
+  tuning tool (`python -m amon tune <config>`): tunable-setting table,
+  rolling calibration preview, Panel UI.
 
 ## Detector interface (`amon/detectors/__init__.py`)
 
@@ -231,11 +234,57 @@ the CLI (`--format`) and the UI automatically. `HtmlArchiveExporter`
 builds a static Panel layout and saves it with inlined Bokeh resources and
 base64-embedded media - a single self-contained file.
 
+## Configuration tuning tool
+
+`python -m amon tune <config>` serves a second Panel app (port 5007, so it
+can run next to the report) that adjusts the environment-dependent
+settings against a live annotated preview.  Three modules, each with one
+job:
+
+- `amon/settings.py` — the declarative table of tunable settings: label,
+  help text, widget range and the `Target`(s) a value is written to.
+  Everything else derives from it, so adding a knob to the UI means
+  adding one `Setting`.  It also owns the two conversions the UI needs:
+  pixels at `REFERENCE_WIDTH_PX` ⇄ the stored `*_rel` fractions, and
+  section placement (a value goes into `segmentation` / `ocr` / `features`
+  unless the file already overrides it flatly, which would win during
+  `flatten_detector_config`).  `apply_settings()` is used for both the
+  preview and saving; `save_settings()` writes the **raw** YAML document
+  with the tuned values merged in, never the tree merged with `DEFAULTS`
+  (that would freeze today's defaults into the file).
+- `amon/preview.py` — `PreviewEngine` runs the pipeline's calibration
+  continuously: a rolling window of `WINDOW_SECONDS` of frames is fed to
+  freshly constructed detectors, `finish_calibration()` closes it, and the
+  resulting annotations go through `media.annotate_calibration()` onto the
+  newest frame.  The preview is therefore the same image the report
+  stores, for the settings currently dialled in.  `feed()` / `render()`
+  are synchronous so tests drive them frame by frame; `start()` only adds
+  a thread that pulls from the configured source (reopening it when a file
+  ends or a device drops out).  Source and detector failures become
+  `PreviewSnapshot.error` instead of killing the thread.
+- `amon/tune.py` — the Panel UI: one `Card` per setting group, each slider
+  paired with a `TooltipIcon` (sliders cannot carry a description on every
+  Panel version) whose text ends with the configuration key, a periodic
+  callback pushing JPEG frames into a `pn.pane.JPG`, and a `Save` button
+  that opens the template modal to overwrite or rename.  Tool constants
+  (port, refresh rate, preview width) are module-level — the tool has no
+  configuration section of its own, so the YAML it edits is never extended
+  with tool-specific keys.
+
+Sensitivity (`tolerance`) is deliberately not tunable here — it is not
+visible in a calibration image.  Live capture devices are selected via a
+dropdown (`list_video_source_options` / `video_source_spec` in
+`amon/sources` — devices only, never files); changing it calls
+`PreviewEngine.set_video_source`, which reopens the capture thread, and
+saving writes the `video_source` block when a device was chosen.
+
 ## Testing
 
 - `amon/synthetic.py` generates a deterministic video with a known
   anomaly schedule (`SCHEDULE`, `EXPECTED_EVENTS`), covering every
   anomaly type plus an overlapping flicker+noise scenario.
+  `python -m amon synth <path> --clean` writes a shorter baseline-only
+  clip (no schedule events) for the configuration tuning UI.
 - Tests live under three categories (run any subset with
   `python -m pytest tests/<category>`):
   - `tests/e2e/` — full pipeline against the encoded video (events,

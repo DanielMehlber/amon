@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from amon.detectors import Detector
 from amon.model import Frame
 from amon.synthetic import FPS, SyntheticVideo
 
@@ -18,6 +19,21 @@ def calibrate(detector, scene: SyntheticVideo, duration: float = 10.0):
     for frame in make_frames(scene, 0.0, duration):
         detector.process(frame)
     return detector.finish_calibration()
+
+
+class FailingDetector(Detector):
+    """Always raises — referenced by dotted path to test error isolation."""
+
+    name = "failing"
+
+    def _calibrate(self, frame):
+        raise RuntimeError("calibration frame rejected")
+
+    def _finish_calibration(self):
+        raise RuntimeError("no thresholds available")
+
+    def _detect(self, frame):
+        raise RuntimeError("no intensities available")
 
 
 def peak_intensities(detector, scene, t0, t1, warmup=0.3):

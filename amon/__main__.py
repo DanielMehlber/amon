@@ -4,8 +4,9 @@ Commands:
 
 - ``monitor <config>``: run a monitoring session (Ctrl-C stops gracefully).
 - ``report <config>``: launch the browser-based report UI.
+- ``tune <config>``: adjust detector settings with a live calibration preview.
 - ``export <config> --session <id>``: export a session report.
-- ``synth <path>``: generate the synthetic test video.
+- ``synth <path>``: generate the synthetic test video (``--clean`` omits anomalies).
 """
 
 from __future__ import annotations
@@ -41,6 +42,17 @@ def main(argv=None) -> int:
     p_report = sub.add_parser("report", help="launch the report UI in the browser")
     p_report.add_argument("config", help="path to the YAML configuration file")
 
+    p_tune = sub.add_parser(
+        "tune", help="adjust the configuration with a live calibration preview"
+    )
+    p_tune.add_argument("config", help="path to the YAML configuration file")
+    p_tune.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="port of the tuning UI (default 5007)",
+    )
+
     p_export = sub.add_parser("export", help="export a session report")
     p_export.add_argument("config", help="path to the YAML configuration file")
     p_export.add_argument("--session", required=True, help="session ID to export")
@@ -51,13 +63,18 @@ def main(argv=None) -> int:
 
     p_synth = sub.add_parser("synth", help="generate the synthetic test video")
     p_synth.add_argument("path", help="output video path (.avi or .mp4)")
+    p_synth.add_argument(
+        "--clean",
+        action="store_true",
+        help="omit scheduled anomalies (baseline HUD only; for tuning)",
+    )
 
     args = parser.parse_args(argv)
 
     if args.command == "synth":
         from amon.synthetic import write_video
 
-        print(write_video(args.path))
+        print(write_video(args.path, anomalies=not args.clean))
         return 0
 
     config = load_config(args.config)
@@ -79,6 +96,16 @@ def main(argv=None) -> int:
 
         serve(config)
         return 0
+    if args.command == "tune":
+        from amon.tune import DEFAULT_PORT, serve
+
+        serve(
+            config,
+            _load_raw_config(args.config),
+            args.config,
+            args.port or DEFAULT_PORT,
+        )
+        return 0
     if args.command == "export":
         from amon.exporters import export_session
 
@@ -86,6 +113,18 @@ def main(argv=None) -> int:
         print(out)
         return 0
     return 2
+
+
+def _load_raw_config(path: str) -> dict:
+    """The YAML document exactly as written on disk (no defaults merged in).
+
+    The tuning UI writes its changes back into this tree, so saving never
+    bakes the framework defaults into the user's file.
+    """
+    import yaml
+
+    with open(path, "r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
 
 
 def _monitor(config: dict, max_frames) -> int:
