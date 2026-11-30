@@ -24,12 +24,12 @@ class TestCli:
 
     def test_tune_command_passes_the_raw_document(self, tmp_path, monkeypatch):
         """Asserts tune serves the UI with the unmerged YAML so saving keeps it clean."""
-        import amon.tune
+        import amon.ui.tune
 
         config = write_config(tmp_path / "c.yaml")
         captured = {}
         monkeypatch.setattr(
-            amon.tune,
+            amon.ui.tune,
             "serve",
             lambda merged, raw, path, port: captured.update(
                 merged=merged, raw=raw, path=path, port=port
@@ -38,7 +38,7 @@ class TestCli:
 
         assert main(["tune", config]) == 0
         assert captured["path"] == config
-        assert captured["port"] == amon.tune.DEFAULT_PORT
+        assert captured["port"] == amon.ui.tune.DEFAULT_PORT
         assert "aggregation" not in captured["raw"]
         assert captured["merged"]["aggregation"]["suppresses"] == {}
 

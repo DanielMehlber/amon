@@ -1,7 +1,7 @@
 """Regression: aggregator streak map must prune stale anomaly ids."""
 
 import pytest
-from amon.aggregate import EventAggregator, Reading, SuppressionRules
+from amon.runtime.aggregate import EventAggregator, Reading, SuppressionRules
 
 RULES = SuppressionRules(
     {

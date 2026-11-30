@@ -17,7 +17,7 @@ Algorithms (all on the grayscale frame):
   calibration, ``|std / baseline_std - 1|``.
 
 Thresholds are derived from calibration samples via
-:func:`amon.stats.robust_threshold`; the configurable floors only encode
+:func:`amon.util.stats.robust_threshold`; the configurable floors only encode
 the physical scale of each metric.
 """
 
@@ -31,7 +31,7 @@ import numpy as np
 
 from amon.detectors import Detector
 from amon.model import CalibrationResult, Frame
-from amon.stats import robust_threshold
+from amon.util.stats import robust_threshold
 
 NOISE = "temporal/noise"
 FLICKER = "temporal/flicker"

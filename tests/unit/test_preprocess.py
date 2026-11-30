@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from amon.model import Frame
-from amon.preprocess import FramePreprocessor
+from amon.util.preprocess import FramePreprocessor
 from amon.sources import SourceError
 
 def _frame(width=200, height=100, value=128):

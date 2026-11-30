@@ -10,7 +10,7 @@ Native resolution and frame rate are detected automatically.  Optional
 reader thread keeps a small :class:`~amon.sources.frame_buffer.DroppingFrameBuffer`
 so a slow pipeline drops *old* frames instead of growing a backlog.  Geometric
 and photometric transforms (scale, rotate, brightness, contrast) live in the
-top-level ``preprocessing`` config — see :mod:`amon.preprocess`.
+top-level ``preprocessing`` config — see :mod:`amon.util.preprocess`.
 """
 
 from __future__ import annotations

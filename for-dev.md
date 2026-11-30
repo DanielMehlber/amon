@@ -6,28 +6,40 @@ framework owns all generic logic; plugins only implement their algorithm.
 
 ## Architecture overview
 
+Code under `amon/` is split into focused subpackages so the package root
+stays small:
+
+| Package | Role |
+|---|---|
+| `amon.sources` | Video input plugins |
+| `amon.detectors` | Anomaly detector plugins |
+| `amon.runtime` | Session pipeline, aggregation, SQLite, GIF media |
+| `amon.ui` | Panel report and configuration-tuning UIs |
+| `amon.export` | HTML/CSV exporters |
+| `amon.util` | Shared helpers (preprocess, OCR, stats, scale, …) |
+
 ```
 VideoSource ──frames──▶ Pipeline ──intensities──▶ EventAggregator
                           │                            │ events
                           │  Detector plugins          ▼
                           │  (calibration ▸ detection) BackgroundWorker (separate process)
-                          │                            ├─ GIF generation (media.py)
-                          ▼                            └─ SQLite writes (db.py)
+                          │                            ├─ GIF generation (runtime/media.py)
+                          ▼                            └─ SQLite writes (runtime/db.py)
                         ring buffer (evidence clips)
 
-Report UI (Panel, report.py) ◀── reads ── SQLite + media files ── reads ──▶ Exporters
+Report UI (Panel, ui/report.py) ◀── reads ── SQLite + media files ── reads ──▶ Exporters
 ```
 
-- `amon/pipeline.py` - the session lifecycle: calibration phase, switch to
+- `amon/runtime/pipeline.py` - the session lifecycle: calibration phase, switch to
   detection, per-frame aggregation, evidence-clip capture, worker hand-off.
-- `amon/aggregate.py` - threshold crossing → event state machine, plus the
+- `amon/runtime/aggregate.py` - threshold crossing → event state machine, plus the
   suppression hierarchy.
-- `amon/worker.py` - a `multiprocessing.Process` receiving jobs through a
+- `amon/runtime/worker.py` - a `multiprocessing.Process` receiving jobs through a
   queue; the pipeline never blocks on I/O (non-functional requirement).
-- `amon/db.py` - SQLite persistence (sessions, calibrations, events).
-- `amon/report.py`, `amon/panel_offline.py`, `amon/exporters.py`, `amon/plots.py` -
+- `amon/runtime/db.py` - SQLite persistence (sessions, calibrations, events).
+- `amon/ui/report.py`, `amon/ui/panel_offline.py`, `amon/export/exporters.py`, `amon/ui/plots.py` -
   Panel UI (with explicit offline resource configuration), standalone HTML export.
-- `amon/settings.py`, `amon/preview.py`, `amon/tune.py` - the configuration
+- `amon/ui/settings.py`, `amon/ui/preview.py`, `amon/ui/tune.py` - the configuration
   tuning tool (`python -m amon tune <config>`): tunable-setting table,
   rolling calibration preview, Panel UI.
 
@@ -91,7 +103,7 @@ Implement `fps` and `frames()` (a generator of `Frame` objects), raise
 
 Reference a plugin from the config by dotted class path; no core changes needed.
 
-## Preprocessing (`amon/preprocess.py`)
+## Preprocessing (`amon/util/preprocess.py`)
 
 After each frame leaves the video source, the pipeline runs
 ``FramePreprocessor`` (config key ``preprocessing``):
@@ -109,7 +121,7 @@ Intuition-first explanations for developers new to computer vision live in
 the [algorithm knowledge base](docs/README.md). The sections below focus on
 how those techniques are wired into this codebase.
 
-### Threshold calibration (`amon/stats.py`)
+### Threshold calibration (`amon/util/stats.py`)
 
 All detectors collect intensity samples on clean calibration footage and
 derive thresholds as `max(floor, median + k·MAD·1.4826, 1.5·max(samples))`.
@@ -208,8 +220,11 @@ drain - matching targets cannot open events.
 
 SQLite file `amon.sqlite` in `data_dir`; schema in `db.py` (sessions,
 calibrations, events). WAL journal mode is enabled for long-lived writers.
-Event timestamps are seconds relative to session start; the session row
-holds the wall-clock epoch. Media files are stored under `media/<session>/`
+Event timestamps are stored in seconds from session/video start (including
+calibration).  The session row holds the wall-clock epoch and
+`calibration_seconds` so the report UI and exporters can show
+monitoring-relative offsets (after calibration) next to absolute wall
+clock. Media files are stored under `media/<session>/`
 and referenced by path. Disk usage for completed events/GIFs still grows
 with every anomaly over a multi-day run — operators should plan retention
 outside the monitor process.
@@ -241,7 +256,7 @@ can run next to the report) that adjusts the environment-dependent
 settings against a live annotated preview.  Three modules, each with one
 job:
 
-- `amon/settings.py` — the declarative table of tunable settings: label,
+- `amon/ui/settings.py` — the declarative table of tunable settings: label,
   help text, widget range and the `Target`(s) a value is written to.
   Everything else derives from it, so adding a knob to the UI means
   adding one `Setting`.  It also owns the two conversions the UI needs:
@@ -252,7 +267,7 @@ job:
   preview and saving; `save_settings()` writes the **raw** YAML document
   with the tuned values merged in, never the tree merged with `DEFAULTS`
   (that would freeze today's defaults into the file).
-- `amon/preview.py` — `PreviewEngine` runs the pipeline's calibration
+- `amon/ui/preview.py` — `PreviewEngine` runs the pipeline's calibration
   continuously: a rolling window of `WINDOW_SECONDS` of frames is fed to
   freshly constructed detectors, `finish_calibration()` closes it, and the
   resulting annotations go through `media.annotate_calibration()` onto the
@@ -262,7 +277,7 @@ job:
   a thread that pulls from the configured source (reopening it when a file
   ends or a device drops out).  Source and detector failures become
   `PreviewSnapshot.error` instead of killing the thread.
-- `amon/tune.py` — the Panel UI: one `Card` per setting group, each slider
+- `amon/ui/tune.py` — the Panel UI: one `Card` per setting group, each slider
   paired with a `TooltipIcon` (sliders cannot carry a description on every
   Panel version) whose text ends with the configuration key, a periodic
   callback pushing JPEG frames into a `pn.pane.JPG`, and a `Save` button

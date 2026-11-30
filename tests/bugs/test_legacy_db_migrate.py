@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from amon.db import Database
+from amon.runtime.db import Database
 
 
 class TestLegacyDbMigrate:
@@ -31,7 +31,12 @@ class TestLegacyDbMigrate:
         conn.close()
 
         db = Database(path)
-        assert "status" in {
+        event_columns = {
             row[1] for row in db._conn.execute("PRAGMA table_info(events)")
         }
+        session_columns = {
+            row[1] for row in db._conn.execute("PRAGMA table_info(sessions)")
+        }
+        assert "status" in event_columns
+        assert "calibration_seconds" in session_columns
         db.close()

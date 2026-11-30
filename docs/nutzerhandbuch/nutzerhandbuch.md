@@ -249,7 +249,7 @@ der Intensitätsverlauf:
 In der Abbildung:
 
 1. GIF-Ausschnitt um das Ereignis
-2. Kennzahlen: Detektor, Start/Ende, Dauer, Peak, Schwellwert
+2. Kennzahlen: Detektor, Start/Ende (relativ nach Kalibrierung und absolut), Dauer, Peak, Schwellwert
 3. Intensitätsplot über die Sitzungszeit
 
 Zum Intensitätsplot:

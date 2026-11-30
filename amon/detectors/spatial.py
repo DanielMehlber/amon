@@ -26,8 +26,8 @@ import numpy as np
 
 from amon.detectors import Detector
 from amon.model import Box, CalibrationResult, Frame
-from amon.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float
-from amon.stats import robust_threshold
+from amon.util.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float
+from amon.util.stats import robust_threshold
 
 DISTORTION = "spatial/distortion"
 

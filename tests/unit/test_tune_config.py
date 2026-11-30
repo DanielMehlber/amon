@@ -7,8 +7,8 @@ import yaml
 
 from amon.config import load_config, merge_defaults
 from amon.detectors.hud import HudDetector
-from amon.scale import REFERENCE_WIDTH_PX
-from amon.settings import (
+from amon.util.scale import REFERENCE_WIDTH_PX
+from amon.ui.settings import (
     GROUPS,
     SETTINGS,
     apply_settings,
@@ -242,7 +242,7 @@ class TestTuningApp:
         """Asserts the Panel app assembles with a slider per setting and a save dialog."""
         import panel as pn
 
-        from amon.tune import build_app
+        from amon.ui.tune import build_app
 
         raw = {
             "video_source": {
@@ -272,7 +272,7 @@ class TestTuningApp:
         """Asserts the dialog's Save-as button writes the tuned configuration."""
         import panel as pn
 
-        from amon.tune import build_app
+        from amon.ui.tune import build_app
 
         raw = {
             "video_source": {
@@ -299,7 +299,7 @@ class TestTuningApp:
         self, tmp_path, synthetic_video, no_capture_probe
     ):
         """Asserts saving persists the dropdown's capture device into the YAML."""
-        from amon.tune import build_app
+        from amon.ui.tune import build_app
 
         raw = {
             "video_source": {

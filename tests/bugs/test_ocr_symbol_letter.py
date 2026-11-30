@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 
 from amon.detectors.hud import HudDetector
-from amon.textocr import read_hud, read_text
+from amon.util.textocr import read_hud, read_text
 from tests.helpers import calibrate
 
 
 class TestOcrSymbolLetter:
     def _render_text(self, text: str, size: int = 28) -> np.ndarray:
-        from amon.textocr import resolve_glyph_font
+        from amon.util.textocr import resolve_glyph_font
         from PIL import Image, ImageDraw, ImageFont
 
         font = ImageFont.truetype(str(resolve_glyph_font()), size=size)
@@ -39,7 +39,7 @@ class TestOcrSymbolLetter:
 
     def test_fragmented_single_s_rescored_as_letter(self):
         """Noisy/fragmented lone S must not fall through to symbol-N."""
-        from amon.textocr import resolve_glyph_font
+        from amon.util.textocr import resolve_glyph_font
         from PIL import Image, ImageDraw, ImageFont
 
         font = ImageFont.truetype(str(resolve_glyph_font()), size=18)

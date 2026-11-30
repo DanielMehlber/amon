@@ -23,7 +23,7 @@ import numpy as np
 from amon.model import Frame
 from amon.sources import SourceError
 
-log = logging.getLogger("amon.preprocess")
+log = logging.getLogger("amon.util.preprocess")
 
 Size = Tuple[int, int]
 

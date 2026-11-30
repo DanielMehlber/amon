@@ -9,7 +9,7 @@ This module turns the same calibration into something continuous: a short
 rolling window of frames is fed to **freshly constructed detectors**, the
 window is closed with :meth:`~amon.detectors.Detector.finish_calibration`
 and the resulting annotations are drawn onto the newest frame with
-:func:`amon.media.annotate_calibration`.  The preview therefore shows
+:func:`amon.runtime.media.annotate_calibration`.  The preview therefore shows
 exactly the calibration image the report would store — HUD boxes with the
 text that was read and the measured blink rate, plus the tracked feature
 points — but for the settings currently dialled in.
@@ -36,15 +36,15 @@ from typing import Any, Dict, List, Mapping, Optional
 import cv2
 import numpy as np
 
-from amon import media
+from amon.runtime import media
 from amon.detectors import Detector
 from amon.model import Frame
 from amon.plugins import instantiate
-from amon.preprocess import FramePreprocessor
-from amon.settings import apply_settings
+from amon.util.preprocess import FramePreprocessor
+from amon.ui.settings import apply_settings
 from amon.sources import SourceError, VideoSource
 
-log = logging.getLogger("amon.preview")
+log = logging.getLogger("amon.ui.preview")
 
 #: Video seconds covered by one rolling calibration window.  Long enough
 #: for the HUD detector to see a blink cycle, short enough to feel live.

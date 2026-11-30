@@ -3,8 +3,8 @@
 import csv
 from pathlib import Path
 import pytest
-from amon.db import Database
-from amon.exporters import EXPORTERS, export_session
+from amon.runtime.db import Database
+from amon.export.exporters import EXPORTERS, export_session
 
 @pytest.fixture
 def session_data(completed_session):
@@ -27,12 +27,18 @@ class TestHtmlExport:
         assert "data:image" in html
         assert "Started:" in html
         assert session["id"] in html
-        from amon.timefmt import format_offset_wall_time
+        from amon.util.timefmt import format_offset_wall_time, monitoring_offset
 
         first = db.list_events(session_id)[0]
-        assert f"{first['start']:.2f}s" in html
+        calibration = float(session.get("calibration_seconds") or 0.0)
+        assert (
+            f"{monitoring_offset(first['start'], calibration):.2f}s" in html
+        )
         assert format_offset_wall_time(session["started_at"], first["start"]) in html
         assert format_offset_wall_time(session["started_at"], first["end"]) in html
+        assert session["calibration_seconds"] == pytest.approx(
+            config["calibration"]["duration_seconds"]
+        )
         assert "Frame size:" in html
         assert "320×240" in html
         assert "FPS:" in html
@@ -57,14 +63,20 @@ class TestCsvExport:
         assert len(rows) == len(events)
         assert rows[0]["anomaly_id"] == events[0]["anomaly_id"]
         assert rows[0]["status"] == "completed"
-        assert rows[0]["start_s"]
+        from amon.util.timefmt import monitoring_offset
+
+        session = db.get_session(session_id)
+        calibration = float(session.get("calibration_seconds") or 0.0)
+        assert float(rows[0]["start_s"]) == pytest.approx(
+            monitoring_offset(events[0]["start"], calibration), abs=0.001
+        )
         assert rows[0]["start_time"]
         assert float(rows[0]["duration_s"]) == pytest.approx(events[0]["duration"], abs=0.001)
 
 class TestReportUi:
     def test_calibration_frame_meta(self):
         """Asserts frame meta prefers annotation size/fps and falls back to session fps."""
-        from amon.report import _calibration_frame_meta
+        from amon.ui.report import _calibration_frame_meta
 
         meta = _calibration_frame_meta(
             {"annotations": {"frame": {"width": 640, "height": 360, "fps": 25.0}}},
@@ -82,7 +94,7 @@ class TestReportUi:
 
     def test_session_view_has_tabs(self, session_data):
         """Asserts the session view exposes Anomalies, Calibration, and Export tabs."""
-        from amon.report import session_view
+        from amon.ui.report import session_view
 
         config, session_id, _ = session_data
         view = session_view(config, session_id)
@@ -95,8 +107,8 @@ class TestReportUi:
 
     def test_event_filter_and_catalog(self, session_data):
         """Asserts event filtering keeps matching ids and the catalog has fixed height."""
-        from amon.report import _filter_events, _event_catalog, _event_summary
-        from amon.timefmt import format_offset_wall_time
+        from amon.ui.report import _filter_events, _event_catalog, _event_summary
+        from amon.util.timefmt import format_offset_wall_time, monitoring_offset
 
         config, session_id, db = session_data
         events = db.list_events(session_id)
@@ -106,20 +118,29 @@ class TestReportUi:
         )
         assert filtered and all("flicker" in e["anomaly_id"] for e in filtered)
 
-        label = _event_summary(events[0], session["started_at"])
-        assert f"{events[0]['start']:.1f}s" in label
+        calibration = float(session.get("calibration_seconds") or 0.0)
+        label = _event_summary(events[0], session["started_at"], calibration)
+        assert (
+            f"{monitoring_offset(events[0]['start'], calibration):.1f}s" in label
+        )
         assert format_offset_wall_time(session["started_at"], events[0]["start"]) in label
         assert format_offset_wall_time(session["started_at"], events[0]["end"]) in label
 
         catalogue = _event_catalog(
-            events, "", [], 0.0, "Start time (earliest first)", session["started_at"]
+            events,
+            "",
+            [],
+            0.0,
+            "Start time (earliest first)",
+            session["started_at"],
+            calibration,
         )
         assert catalogue.height == 680
 
     def test_empty_database_shows_message(self, tmp_path):
         """Asserts build_app still returns a template when the database is empty."""
         from amon.config import merge_defaults
-        from amon.report import build_app
+        from amon.ui.report import build_app
 
         config = merge_defaults({"data_dir": str(tmp_path)})
         template = build_app(config)
@@ -128,7 +149,7 @@ class TestReportUi:
 class TestOfflinePanel:
     def test_websocket_origins_for_loopback(self):
         """Asserts loopback hosts get localhost/127 aliases, overrides, and wildcard bind."""
-        from amon.panel_offline import websocket_origins
+        from amon.ui.panel_offline import websocket_origins
 
         assert set(websocket_origins("127.0.0.1", 5006)) == {
             "localhost:5006",
@@ -145,7 +166,7 @@ class TestOfflinePanel:
         """Asserts offline mode forces server resources and rejects CDN asset URLs."""
         monkeypatch.setenv("BOKEH_RESOURCES", "cdn")
 
-        import amon.panel_offline as panel_offline
+        import amon.ui.panel_offline as panel_offline
 
         panel_offline._CONFIGURED = False
         panel_offline.configure_offline_panel({"offline": True})
@@ -169,8 +190,8 @@ class TestOfflinePanel:
 
         import panel as pn
 
-        from amon.panel_offline import assert_offline_html, websocket_origins
-        from amon.report import build_app
+        from amon.ui.panel_offline import assert_offline_html, websocket_origins
+        from amon.ui.report import build_app
 
         monkeypatch.setenv("BOKEH_RESOURCES", "cdn")
         # Proxies on isolated machines often return HTTP 403 for urllib→localhost.

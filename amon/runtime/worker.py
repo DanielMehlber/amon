@@ -31,11 +31,11 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-from amon import media
-from amon.db import Database
+from amon.runtime import media
+from amon.runtime.db import Database
 from amon.model import AnomalyEvent
 
-log = logging.getLogger("amon.worker")
+log = logging.getLogger("amon.runtime.worker")
 
 #: Default bound on pending background jobs.  Kept small because each event
 #: job may carry multi-megabyte evidence frames; prefer back-pressure over RAM.

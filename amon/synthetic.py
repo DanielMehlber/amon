@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from amon.textocr import resolve_glyph_font
+from amon.util.textocr import resolve_glyph_font
 
 WIDTH, HEIGHT = 320, 240
 FPS = 20.0
@@ -62,7 +62,7 @@ SCHEDULE: List[Tuple[str, float, float]] = [
 ]
 
 #: Anomaly ID patterns the default detector set is expected to report per
-#: schedule entry.  ``*`` matches any path span (see :mod:`amon.aggregate`).
+#: schedule entry.  ``*`` matches any path span (see :mod:`amon.runtime.aggregate`).
 EXPECTED_EVENTS = {
     "noise": "temporal/noise",
     "flicker": "temporal/flicker",

@@ -42,9 +42,9 @@ import numpy as np
 
 from amon.detectors import Detector
 from amon.model import Box, CalibrationResult, Frame
-from amon.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float, rel_width_sq
-from amon.stats import robust_threshold
-from amon.textocr import DEFAULT_MIN_MATCH_SCORE, levenshtein_norm, read_hud, slugify
+from amon.util.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float, rel_width_sq
+from amon.util.stats import robust_threshold
+from amon.util.textocr import DEFAULT_MIN_MATCH_SCORE, levenshtein_norm, read_hud, slugify
 
 # Absolute defaults were authored at REFERENCE_WIDTH_PX; config stores
 # fractions of the processed frame width (or width² for areas).

@@ -272,8 +272,9 @@ python -m amon export test.yaml --session <session-id> --format html
 ```
 
 HTML archives embed media and work fully offline.  CSV files contain one
-row per anomaly with session-relative and wall-clock timestamps, suitable
-for spreadsheets and statistical analysis.  Exports are written to
+row per anomaly with monitoring-relative timestamps (`start_s` / `end_s`:
+seconds after calibration) and absolute wall-clock times, suitable for
+spreadsheets and statistical analysis.  Exports are written to
 `<data_dir>/exports/`. Use `--output` to choose a different location. The
 export format defaults to `export.format` in the config; additional
 formats can be added by developers (see `for-dev.md`).

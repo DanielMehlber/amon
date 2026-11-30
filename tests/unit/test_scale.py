@@ -1,7 +1,7 @@
 """Unit tests for relative geometry scaling helpers."""
 
 from amon.detectors.hud import HudDetector
-from amon.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float, rel_width_sq
+from amon.util.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float, rel_width_sq
 
 
 class TestScaleHelpers:

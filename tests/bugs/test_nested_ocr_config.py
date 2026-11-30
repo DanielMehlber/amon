@@ -7,7 +7,7 @@ class TestNestedOcrConfig:
     def test_nested_ocr_override_keeps_sibling_defaults(self):
         """Asserts that a nested OCR override preserves other HudDetector defaults."""
         from amon.detectors.hud import HudDetector
-        from amon.textocr import DEFAULT_MIN_MATCH_SCORE
+        from amon.util.textocr import DEFAULT_MIN_MATCH_SCORE
 
         detector = HudDetector({"ocr": {"glyph_font": "Custom.ttf"}})
         assert detector.config["glyph_font"] == "Custom.ttf"

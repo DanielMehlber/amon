@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import numpy as np
-from amon.media import HIGHLIGHT, regions_at, write_event_gif
+from amon.runtime.media import HIGHLIGHT, regions_at, write_event_gif
 from amon.model import AnomalyEvent
 
 def test_regions_at_tracks_latest_nonempty_box():

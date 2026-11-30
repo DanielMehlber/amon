@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from amon.config import merge_defaults
-from amon.preview import PreviewEngine
-from amon.settings import current_values
+from amon.ui.preview import PreviewEngine
+from amon.ui.settings import current_values
 from tests.helpers import make_frames
 
 #: Seconds of synthetic video fed per calibration window (> WINDOW_SECONDS).

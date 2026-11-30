@@ -1,6 +1,6 @@
 """Unit tests for ongoing / completed event persistence."""
 
-from amon.db import EVENT_STATUS_COMPLETED, EVENT_STATUS_ONGOING, Database
+from amon.runtime.db import EVENT_STATUS_COMPLETED, EVENT_STATUS_ONGOING, Database
 from amon.model import AnomalyEvent
 
 

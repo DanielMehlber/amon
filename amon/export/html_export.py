@@ -11,7 +11,12 @@ from typing import List, Optional
 
 from PIL import Image, ImageDraw
 
-from amon.timefmt import format_offset_wall_time, format_wall_time
+from amon.util.timefmt import (
+    format_offset_wall_time,
+    format_wall_time,
+    monitoring_offset,
+    shift_timeline,
+)
 
 ACCENT = (198, 40, 40)
 MUTED = (158, 158, 158)
@@ -26,7 +31,7 @@ def _media_data_uri(path: str) -> Optional[str]:
     return f"data:{mime};base64,{encoded}"
 
 
-def _intensity_plot_png(event: dict) -> bytes:
+def _intensity_plot_png(event: dict, calibration_seconds: float = 0.0) -> bytes:
     """Render the intensity timeline as a small PNG (no Bokeh dependency)."""
     width, height = 520, 200
     margin = 36
@@ -34,8 +39,14 @@ def _intensity_plot_png(event: dict) -> bytes:
     draw = ImageDraw.Draw(image)
 
     timeline = event["timeline"] or [[event["start"], event["max_intensity"]]]
-    xs = [point[0] for point in timeline]
-    ys = [point[1] for point in timeline]
+    shifted = shift_timeline(timeline, calibration_seconds) or [
+        [
+            monitoring_offset(event["start"], calibration_seconds),
+            event["max_intensity"],
+        ]
+    ]
+    xs = [point[0] for point in shifted]
+    ys = [point[1] for point in shifted]
     x_min, x_max = min(xs), max(xs)
     if x_max == x_min:
         x_max = x_min + 1.0
@@ -65,7 +76,7 @@ def _intensity_plot_png(event: dict) -> bytes:
         )
 
     draw.text((margin, 8), event["anomaly_id"], fill=ACCENT)
-    draw.text((margin, height - 28), "session time (s)", fill=(80, 80, 80))
+    draw.text((margin, height - 28), "monitoring time (s)", fill=(80, 80, 80))
     draw.text((8, height // 2), "intensity", fill=(80, 80, 80))
 
     buffer = io.BytesIO()
@@ -151,18 +162,20 @@ def write_html_report(
         )
 
     parts.append(f"<h2>Events ({len(events)})</h2>")
+    session_start = session.get("started_at")
+    calibration = float(session.get("calibration_seconds") or 0.0)
     for event in events:
         ongoing = event.get("status") == "ongoing"
         title = html.escape(event["anomaly_id"])
         if ongoing:
             title = f"{title} <em>(ongoing)</em>"
-        session_start = session.get("started_at")
         wall_start = html.escape(
             format_offset_wall_time(session_start, event["start"])
         )
+        rel_start = monitoring_offset(event["start"], calibration)
         if ongoing:
             timing = (
-                f"since {event['start']:.2f}s ({wall_start}) "
+                f"since {rel_start:.2f}s ({wall_start}) "
                 f"({event['duration']:.2f}s so far), peak {event['max_intensity']:.3f} "
                 f"vs threshold {event['threshold']:.3f}"
             )
@@ -170,8 +183,9 @@ def write_html_report(
             wall_end = html.escape(
                 format_offset_wall_time(session_start, event["end"])
             )
+            rel_end = monitoring_offset(event["end"], calibration)
             timing = (
-                f"{event['start']:.2f}s – {event['end']:.2f}s "
+                f"{rel_start:.2f}s – {rel_end:.2f}s "
                 f"({wall_start} – {wall_end}), "
                 f"({event['duration']:.2f}s), peak {event['max_intensity']:.3f} "
                 f"vs threshold {event['threshold']:.3f}"
@@ -186,7 +200,7 @@ def write_html_report(
             if uri:
                 parts.append(f"<p><img src='{uri}' alt='Event evidence'></p>")
         plot_uri = "data:image/png;base64," + base64.b64encode(
-            _intensity_plot_png(event)
+            _intensity_plot_png(event, calibration)
         ).decode("ascii")
         parts.append(f"<p><img src='{plot_uri}' alt='Intensity plot'></p>")
         if event.get("metadata"):

@@ -2,7 +2,7 @@
 
 from amon.detectors.hud import HudDetector
 from amon.detectors.spatial import SpatialDetector
-from amon.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float, rel_width_sq
+from amon.util.scale import REFERENCE_WIDTH_PX, rel_width, rel_width_float, rel_width_sq
 
 class TestDetectorRelativeDefaults:
     def test_hud_defaults_match_legacy_at_1200(self):

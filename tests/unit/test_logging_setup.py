@@ -1,7 +1,7 @@
 """Tests for per-run diagnostic logging setup."""
 
 import logging
-from amon.logging_setup import (
+from amon.util.logging_setup import (
     attach_session_log,
     configure_logging,
     detach_session_log,
@@ -45,8 +45,8 @@ def test_file_debug_console_info_are_independent(tmp_path, capsys):
         },
         "Split-Levels",
     )
-    logging.getLogger("amon.aggregate").debug("probe-below-threshold-detail")
-    logging.getLogger("amon.pipeline").info(
+    logging.getLogger("amon.runtime.aggregate").debug("probe-below-threshold-detail")
+    logging.getLogger("amon.runtime.pipeline").info(
         "event hud/cam01/text: 37.0s-40.0s (3.0s, peak 1.00)"
     )
     detach_session_log()

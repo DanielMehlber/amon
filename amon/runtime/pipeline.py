@@ -7,15 +7,15 @@ Lifecycle:
    derives thresholds, detectors switch to detection mode and an annotated
    calibration review job is handed to the background worker.
 2. **Monitoring** - each frame's detector intensities are compared against
-   the calibrated thresholds by the :class:`~amon.aggregate.EventAggregator`.
+   the calibrated thresholds by the :class:`~amon.runtime.aggregate.EventAggregator`.
    While an event is open the pipeline captures an evidence clip (a little
    lead-in from the ring buffer plus up to ``media.max_clip_seconds``) and
    also persists the event as ``ongoing`` so a live report refresh can show
-   it.  Finalised events are enqueued to the :class:`~amon.worker.BackgroundWorker`
+   it.  Finalised events are enqueued to the :class:`~amon.runtime.worker.BackgroundWorker`
    so GIF encoding and database writes never block frame processing.
 
 Every frame from the video source first passes through
-:class:`~amon.preprocess.FramePreprocessor` (``preprocessing`` config).
+:class:`~amon.util.preprocess.FramePreprocessor` (``preprocessing`` config).
 
 The pipeline runs until the source is exhausted, ``stop`` is set, or the
 process receives SIGINT (Ctrl-C) or SIGTERM.  An interrupt closes open
@@ -32,18 +32,18 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from amon.aggregate import EventAggregator, Reading
-from amon.db import Database
+from amon.runtime.aggregate import EventAggregator, Reading
+from amon.runtime.db import Database
 from amon.detectors import Detector
-from amon.logging_setup import attach_session_log
+from amon.util.logging_setup import attach_session_log
 from amon.model import AnomalyEvent, Frame
-from amon.names import generate_session_id
+from amon.util.names import generate_session_id
 from amon.plugins import instantiate
-from amon.preprocess import FramePreprocessor
+from amon.util.preprocess import FramePreprocessor
 from amon.sources import VideoSource, source_label
-from amon.worker import BackgroundWorker
+from amon.runtime.worker import BackgroundWorker
 
-log = logging.getLogger("amon.pipeline")
+log = logging.getLogger("amon.runtime.pipeline")
 
 
 def _install_terminate_as_interrupt():
@@ -141,6 +141,7 @@ class Pipeline:
             self.config["session_name"],
             source_label(self.config["video_source"]),
             fps,
+            calibration_seconds=calibration_end,
         )
         db.close()
 

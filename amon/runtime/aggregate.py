@@ -24,7 +24,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from amon.model import AnomalyEvent
 
-log = logging.getLogger("amon.aggregate")
+log = logging.getLogger("amon.runtime.aggregate")
 
 
 def _compile_pattern(pattern: str) -> Tuple[re.Pattern, int]:

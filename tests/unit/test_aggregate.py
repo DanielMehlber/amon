@@ -1,7 +1,7 @@
 """Unit tests for anomaly aggregation and suppression rules."""
 
 import pytest
-from amon.aggregate import EventAggregator, Reading, SuppressionRules
+from amon.runtime.aggregate import EventAggregator, Reading, SuppressionRules
 RULES = SuppressionRules(
     {
         "temporal/flicker": ["*"],

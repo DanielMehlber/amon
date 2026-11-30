@@ -2,8 +2,8 @@
 
 from pathlib import Path
 import pytest
-from amon.aggregate import SuppressionRules
-from amon.db import Database
+from amon.runtime.aggregate import SuppressionRules
+from amon.runtime.db import Database
 from amon.synthetic import DURATION, EXPECTED_EVENT_COUNTS, EXPECTED_EVENTS, SCHEDULE
 START_TOLERANCE = 2.6
 END_TOLERANCE = 3.6

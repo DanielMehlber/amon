@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import numpy as np
-from amon.media import HIGHLIGHT, regions_at, write_event_gif
+from amon.runtime.media import HIGHLIGHT, regions_at, write_event_gif
 from amon.model import AnomalyEvent
 
 def test_event_gif_keeps_marker_after_event_end_and_content_change(tmp_path: Path):

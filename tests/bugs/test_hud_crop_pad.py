@@ -6,7 +6,7 @@ import pytest
 
 from amon.detectors.hud import HudDetector
 from amon.synthetic import FPS
-from amon.textocr import read_hud
+from amon.util.textocr import read_hud
 from tests.helpers import calibrate
 
 

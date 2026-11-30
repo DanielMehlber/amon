@@ -6,7 +6,7 @@ import csv
 from pathlib import Path
 from typing import List, Optional
 
-from amon.timefmt import format_offset_wall_time
+from amon.util.timefmt import format_offset_wall_time, monitoring_offset
 
 COLUMNS = (
     "event_id",
@@ -31,9 +31,14 @@ def _wall_time(session_start: Optional[float], offset_s: float) -> str:
 
 
 def write_events_csv(session: dict, events: List[dict], out_path: Path) -> Path:
-    """Write one row per anomaly event; returns ``out_path``."""
+    """Write one row per anomaly event; returns ``out_path``.
+
+    ``start_s`` / ``end_s`` are seconds since monitoring began (after
+    calibration).  ``start_time`` / ``end_time`` are absolute wall clock.
+    """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     session_start = session.get("started_at")
+    calibration = float(session.get("calibration_seconds") or 0.0)
 
     with open(out_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=COLUMNS)
@@ -45,8 +50,8 @@ def write_events_csv(session: dict, events: List[dict], out_path: Path) -> Path:
                     "anomaly_id": event["anomaly_id"],
                     "detector": event["detector"],
                     "status": event.get("status") or "completed",
-                    "start_s": f"{event['start']:.3f}",
-                    "end_s": f"{event['end']:.3f}",
+                    "start_s": f"{monitoring_offset(event['start'], calibration):.3f}",
+                    "end_s": f"{monitoring_offset(event['end'], calibration):.3f}",
                     "duration_s": f"{event['duration']:.3f}",
                     "max_intensity": f"{event['max_intensity']:.6f}",
                     "threshold": f"{event['threshold']:.6f}",

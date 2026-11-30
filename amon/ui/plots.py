@@ -4,20 +4,36 @@ from __future__ import annotations
 from bokeh.models import Span
 from bokeh.plotting import figure
 
+from amon.util.timefmt import monitoring_offset, shift_timeline
+
 ACCENT = "#c62828"
 ACCENT_MUTED = "#9e9e9e"
 
 
-def intensity_figure(event: dict, width: int = 520, height: int = 240):
-    """Line plot of an event's intensity timeline with its threshold."""
+def intensity_figure(
+    event: dict,
+    width: int = 520,
+    height: int = 240,
+    calibration_seconds: float = 0.0,
+):
+    """Line plot of an event's intensity timeline with its threshold.
+
+    The x-axis is monitoring time (seconds after calibration).
+    """
     fig = figure(
         width=width, height=height, title=event["anomaly_id"],
-        x_axis_label="session time (s)", y_axis_label="intensity",
+        x_axis_label="monitoring time (s)", y_axis_label="intensity",
         toolbar_location=None, background_fill_color="white",
     )
     timeline = event["timeline"] or [[event["start"], event["max_intensity"]]]
-    xs = [point[0] for point in timeline]
-    ys = [point[1] for point in timeline]
+    shifted = shift_timeline(timeline, calibration_seconds) or [
+        [
+            monitoring_offset(event["start"], calibration_seconds),
+            event["max_intensity"],
+        ]
+    ]
+    xs = [point[0] for point in shifted]
+    ys = [point[1] for point in shifted]
     fig.line(xs, ys, line_width=2, color=ACCENT, legend_label="intensity")
     threshold = Span(
         location=event["threshold"], dimension="width",

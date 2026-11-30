@@ -30,7 +30,7 @@ def completed_session(synthetic_video, tmp_path_factory):
     Returns ``(config, session_id)``; tests inspect the resulting database
     and media files.
     """
-    from amon.pipeline import Pipeline
+    from amon.runtime.pipeline import Pipeline
 
     data_dir = tmp_path_factory.mktemp("data")
     config = merge_defaults(

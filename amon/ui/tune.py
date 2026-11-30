@@ -6,11 +6,11 @@ sliders and, next to them, the live video annotated exactly like the
 calibration review in the report: blue boxes with the text that was read
 and the measured blink rate, green dots for the tracked feature points.
 Changing a slider restarts the rolling calibration
-(:mod:`amon.preview`), so the effect of a value is visible within about a
+(:mod:`amon.ui.preview`), so the effect of a value is visible within about a
 second instead of after a full monitoring session.
 
 The settings themselves - what they do, where they are written - live in
-:mod:`amon.settings`; this module only turns that table into widgets.
+:mod:`amon.ui.settings`; this module only turns that table into widgets.
 
 Nothing is written until **Save** at the bottom of the page: the dialog
 offers overwriting the loaded file or saving under a new name.  The tool
@@ -28,16 +28,16 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import panel as pn
 
-from amon.panel_offline import (
+from amon.ui.panel_offline import (
     button_style,
     configure_offline_panel,
     help_icon,
     websocket_origins,
     widget_caption,
 )
-from amon.preview import PreviewEngine, PreviewSnapshot
-from amon.report import ACCENT, ACCENT_DARK
-from amon.settings import GROUPS, Setting, current_values, save_settings, settings_for
+from amon.ui.preview import PreviewEngine, PreviewSnapshot
+from amon.ui.report import ACCENT, ACCENT_DARK
+from amon.ui.settings import GROUPS, Setting, current_values, save_settings, settings_for
 from amon.sources import (
     list_video_source_options,
     source_label,
@@ -45,7 +45,7 @@ from amon.sources import (
     video_source_spec,
 )
 
-log = logging.getLogger("amon.tune")
+log = logging.getLogger("amon.ui.tune")
 
 TUNE_TITLE = "Anomaly Detection · Konfiguration"
 

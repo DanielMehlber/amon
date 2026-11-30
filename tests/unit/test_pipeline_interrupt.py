@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 
 from amon.config import merge_defaults
-from amon.db import EVENT_STATUS_COMPLETED, Database
+from amon.runtime.db import EVENT_STATUS_COMPLETED, Database
 from amon.detectors import Detector
 from amon.model import CalibrationResult, Frame
-from amon.pipeline import Pipeline
+from amon.runtime.pipeline import Pipeline
 
 
 class _StickyDetector(Detector):

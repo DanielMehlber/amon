@@ -3,8 +3,10 @@
 A single file database (``<data_dir>/amon.sqlite``) holds all monitoring
 sessions.  Media files (GIFs) live next to it and are referenced by
 relative paths, so the whole data directory can be archived or moved.
-Timestamps of events are stored in seconds relative to the session start;
-the session row carries the absolute wall-clock start time.
+Timestamps of events are stored in seconds relative to the session/video
+start (including the calibration phase).  The session row carries the
+absolute wall-clock start time and ``calibration_seconds`` so reports can
+show monitoring-relative offsets (after calibration) alongside wall clock.
 
 Events may be ``ongoing`` (still above threshold) or ``completed``.  The
 report UI surfaces ongoing rows while a session is running so a refresh
@@ -32,7 +34,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     finished_at REAL,
     source TEXT,
     fps REAL,
-    status TEXT NOT NULL DEFAULT 'running'
+    status TEXT NOT NULL DEFAULT 'running',
+    calibration_seconds REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS calibrations (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id),
@@ -78,12 +81,21 @@ class Database:
 
     def _migrate(self) -> None:
         """Add columns / indexes introduced after the initial schema."""
-        columns = {
+        event_columns = {
             row[1] for row in self._conn.execute("PRAGMA table_info(events)").fetchall()
         }
-        if "status" not in columns:
+        if "status" not in event_columns:
             self._conn.execute(
                 "ALTER TABLE events ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'"
+            )
+        session_columns = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(sessions)").fetchall()
+        }
+        if "calibration_seconds" not in session_columns:
+            self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN calibration_seconds "
+                "REAL NOT NULL DEFAULT 0"
             )
         self._conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_ongoing "
@@ -96,11 +108,25 @@ class Database:
 
     # --- sessions -----------------------------------------------------------
     def create_session(
-        self, session_id: str, name: str, source: str, fps: float
+        self,
+        session_id: str,
+        name: str,
+        source: str,
+        fps: float,
+        calibration_seconds: float = 0.0,
     ) -> None:
         self._conn.execute(
-            "INSERT INTO sessions (id, name, started_at, source, fps) VALUES (?, ?, ?, ?, ?)",
-            (session_id, name, time.time(), source, fps),
+            "INSERT INTO sessions "
+            "(id, name, started_at, source, fps, calibration_seconds) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                session_id,
+                name,
+                time.time(),
+                source,
+                fps,
+                float(calibration_seconds),
+            ),
         )
         self._conn.commit()
 

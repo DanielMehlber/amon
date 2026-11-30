@@ -1,7 +1,7 @@
 # Glyph-matching fonts
 
 TrueType / OpenType fonts placed here are used by the HUD text recognizer
-(`amon.textocr`) to build letter templates.
+(`amon.util.textocr`) to build letter templates.
 
 ## Bundled default
 

@@ -6,7 +6,7 @@ Layout: a session selector at the top, below it three tabs -
   (summary visible when collapsed, full detail when expanded).
 - **Calibration**: annotated calibration media, HUD element cards, thresholds.
 - **Export**: one-click export to the formats registered in
-  :mod:`amon.exporters`.
+  :mod:`amon.export.exporters`.
 
 All widgets are Panel components; no HTML is written by hand.
 """
@@ -19,15 +19,19 @@ from typing import List, Optional
 
 import panel as pn
 
-from amon.db import Database
-from amon.panel_offline import (
+from amon.runtime.db import Database
+from amon.ui.panel_offline import (
     button_style,
     configure_offline_panel,
     websocket_origins,
     widget_caption,
 )
-from amon.plots import intensity_figure
-from amon.timefmt import format_offset_wall_time, format_wall_time
+from amon.ui.plots import intensity_figure
+from amon.util.timefmt import (
+    format_offset_wall_time,
+    format_wall_time,
+    monitoring_offset,
+)
 
 # Report chrome — red accent throughout the UI and plots.
 ACCENT = "#c62828"
@@ -119,35 +123,46 @@ def _is_ongoing(event: dict) -> bool:
     return event.get("status") == "ongoing"
 
 
-def _event_summary(event: dict, session_start: Optional[float] = None) -> str:
+def _event_summary(
+    event: dict,
+    session_start: Optional[float] = None,
+    calibration_seconds: float = 0.0,
+) -> str:
     """One-line label for a collapsed catalogue card."""
     wall_start = format_offset_wall_time(session_start, event["start"])
+    rel_start = monitoring_offset(event["start"], calibration_seconds)
     if _is_ongoing(event):
         # Plain text: Accordion titles escape HTML, so no spinner markup here.
         return (
             f"⟳ ONGOING · {event['anomaly_id']}  ·  "
-            f"since {event['start']:.1f}s ({wall_start})  ·  "
+            f"since {rel_start:.1f}s ({wall_start})  ·  "
             f"{event['duration']:.1f}s so far  ·  "
             f"peak {event['max_intensity']:.2f}"
         )
     wall_end = format_offset_wall_time(session_start, event["end"])
+    rel_end = monitoring_offset(event["end"], calibration_seconds)
     return (
         f"{event['anomaly_id']}  ·  "
-        f"{event['start']:.1f}s → {event['end']:.1f}s  ·  "
+        f"{rel_start:.1f}s → {rel_end:.1f}s  ·  "
         f"{wall_start} → {wall_end}  ·  "
         f"{event['duration']:.1f}s  ·  "
         f"peak {event['max_intensity']:.2f}"
     )
 
 
-def event_detail(event: dict, session_start: Optional[float] = None) -> pn.Column:
+def event_detail(
+    event: dict,
+    session_start: Optional[float] = None,
+    calibration_seconds: float = 0.0,
+) -> pn.Column:
     """Expanded card body: media, stats, intensity plot, metadata."""
     wall_start = format_offset_wall_time(session_start, event["start"])
+    rel_start = monitoring_offset(event["start"], calibration_seconds)
     if _is_ongoing(event):
         timing = (
             f"- **Status:** ongoing "
             f'<span class="amon-pending-spinner" aria-hidden="true"></span>\n'
-            f"- **Started:** {event['start']:.2f} s ({wall_start})\n"
+            f"- **Started:** {rel_start:.2f} s ({wall_start})\n"
             f"- **Elapsed so far:** {event['duration']:.2f} s\n"
         )
         media_note = (
@@ -156,9 +171,10 @@ def event_detail(event: dict, session_start: Optional[float] = None) -> pn.Colum
         )
     else:
         wall_end = format_offset_wall_time(session_start, event["end"])
+        rel_end = monitoring_offset(event["end"], calibration_seconds)
         timing = (
-            f"- **Start:** {event['start']:.2f} s ({wall_start})\n"
-            f"- **End:** {event['end']:.2f} s ({wall_end})\n"
+            f"- **Start:** {rel_start:.2f} s ({wall_start})\n"
+            f"- **End:** {rel_end:.2f} s ({wall_end})\n"
             f"- **Duration:** {event['duration']:.2f} s\n"
         )
         media_note = ""
@@ -205,7 +221,14 @@ def event_detail(event: dict, session_start: Optional[float] = None) -> pn.Colum
         )
     )
 
-    parts = [*header_bits, pn.pane.Bokeh(intensity_figure(event, width=680))]
+    parts = [
+        *header_bits,
+        pn.pane.Bokeh(
+            intensity_figure(
+                event, width=680, calibration_seconds=calibration_seconds
+            )
+        ),
+    ]
     if event["metadata"]:
         parts.append(pn.pane.Markdown("**Detector metadata**"))
         parts.append(_json_block(event["metadata"]))
@@ -221,6 +244,7 @@ def _event_catalog(
     min_duration: float,
     sort_key: str,
     session_start: Optional[float] = None,
+    calibration_seconds: float = 0.0,
 ) -> pn.Column:
     """Scrollable accordion catalogue, shop-style expandable cards."""
     chosen = _filter_events(events, search, selected_types, min_duration, sort_key)
@@ -231,7 +255,10 @@ def _event_catalog(
         )
 
     cards = [
-        (_event_summary(event, session_start), event_detail(event, session_start))
+        (
+            _event_summary(event, session_start, calibration_seconds),
+            event_detail(event, session_start, calibration_seconds),
+        )
         for event in chosen
     ]
     ongoing = sum(1 for event in events if _is_ongoing(event))
@@ -282,9 +309,10 @@ def events_tab(
     session_id: str,
     events: list,
     session_start: Optional[float] = None,
+    calibration_seconds: float = 0.0,
 ) -> pn.Column:
     """Filterable, scrollable catalogue of collapsible anomaly cards."""
-    from amon.exporters import export_session
+    from amon.export.exporters import export_session
 
     types = sorted({e["anomaly_id"] for e in events})
     max_duration = max([e["duration"] for e in events] + [1.0])
@@ -349,6 +377,7 @@ def events_tab(
             min_duration,
             sort_by,
             session_start,
+            calibration_seconds,
         ),
         sizing_mode="stretch_width",
     )
@@ -441,7 +470,7 @@ def _calibration_frame_meta(
 
 
 def export_tab(config: dict, session_id: str) -> pn.Column:
-    from amon.exporters import EXPORTERS, export_session
+    from amon.export.exporters import EXPORTERS, export_session
 
     format_select = pn.widgets.Select(
         **widget_caption("Format"), options=list(EXPORTERS)
@@ -494,7 +523,13 @@ def session_view(config: dict, session_id: str) -> pn.Column:
         (
             "Anomalies",
             (
-                events_tab(config, session_id, events, session.get("started_at"))
+                events_tab(
+                    config,
+                    session_id,
+                    events,
+                    session.get("started_at"),
+                    float(session.get("calibration_seconds") or 0.0),
+                )
                 if events
                 else pn.pane.Markdown("*No anomalies recorded.*")
             ),

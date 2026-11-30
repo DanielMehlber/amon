@@ -3,7 +3,7 @@
 import queue as queue_mod
 import pytest
 from amon.model import AnomalyEvent
-from amon.worker import BackgroundWorker
+from amon.runtime.worker import BackgroundWorker
 
 def test_worker_drops_open_jobs_when_queue_full(tmp_path):
     """Asserts overflow open jobs are dropped without raising when the queue is full."""
@@ -44,7 +44,7 @@ def test_worker_blocking_put_times_out(tmp_path, monkeypatch):
         threshold=0.5,
     )
     worker.submit_open(event)
-    monkeypatch.setattr("amon.worker._PUT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("amon.runtime.worker._PUT_TIMEOUT_SECONDS", 0.05)
     with pytest.raises(RuntimeError, match="stalled"):
         worker.submit_calibration({}, {}, [], 20.0)
 
@@ -66,5 +66,5 @@ def test_worker_event_degrades_to_no_frames_when_queue_full(tmp_path, monkeypatc
     )
     # Fill the queue with a heavyweight stand-in; event must not raise.
     worker.submit_open(event)
-    monkeypatch.setattr("amon.worker._PUT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("amon.runtime.worker._PUT_TIMEOUT_SECONDS", 0.05)
     worker.submit_event(event, [(0.0, object())], 20.0)  # type: ignore[list-item]

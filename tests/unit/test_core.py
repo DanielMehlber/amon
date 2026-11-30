@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from amon.config import DEFAULTS, load_config, merge_defaults
 from amon.plugins import instantiate, load_class
-from amon.stats import robust_threshold
-from amon.textocr import levenshtein_norm, read_hud, read_text, slugify
+from amon.util.stats import robust_threshold
+from amon.util.textocr import levenshtein_norm, read_hud, read_text, slugify
 
 class TestRobustThreshold:
     def test_empty_samples_fall_back_to_floor(self):
@@ -159,7 +159,7 @@ class TestDetectorConfigSections:
 
 class TestTextOcr:
     def _render_text(self, text: str, size: int = 28) -> np.ndarray:
-        from amon.textocr import resolve_glyph_font
+        from amon.util.textocr import resolve_glyph_font
         from PIL import Image, ImageDraw, ImageFont
 
         font = ImageFont.truetype(str(resolve_glyph_font()), size=size)

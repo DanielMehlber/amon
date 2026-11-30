@@ -85,19 +85,19 @@ def main(argv=None) -> int:
         if getattr(args, "console_log_level", None):
             log_cfg["console_level"] = args.console_log_level
 
-    from amon.logging_setup import configure_logging
+    from amon.util.logging_setup import configure_logging
 
     configure_logging(config)
 
     if args.command == "monitor":
         return _monitor(config, args.max_frames)
     if args.command == "report":
-        from amon.report import serve
+        from amon.ui.report import serve
 
         serve(config)
         return 0
     if args.command == "tune":
-        from amon.tune import DEFAULT_PORT, serve
+        from amon.ui.tune import DEFAULT_PORT, serve
 
         serve(
             config,
@@ -107,7 +107,7 @@ def main(argv=None) -> int:
         )
         return 0
     if args.command == "export":
-        from amon.exporters import export_session
+        from amon.export.exporters import export_session
 
         out = export_session(config, args.session, args.format, args.output)
         print(out)
@@ -128,7 +128,7 @@ def _load_raw_config(path: str) -> dict:
 
 
 def _monitor(config: dict, max_frames) -> int:
-    from amon.pipeline import Pipeline
+    from amon.runtime.pipeline import Pipeline
     from amon.sources import SourceError
 
     try:

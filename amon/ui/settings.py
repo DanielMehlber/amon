@@ -4,16 +4,16 @@ The monitoring pipeline reads dozens of knobs; only a handful actually
 need adjusting when the software moves to a different environment.  This
 module names those, describes what each one does in plain language and
 knows where its value belongs in the configuration tree.  The tuning UI
-(:mod:`amon.tune`) builds its widgets from :data:`GROUPS` / :data:`SETTINGS`
+(:mod:`amon.ui.tune`) builds its widgets from :data:`GROUPS` / :data:`SETTINGS`
 and never hard-codes a configuration path itself.
 
 Two conversions happen here so the rest of the code can stay simple:
 
 - **Pixels instead of fractions.**  Detector geometry is stored as a
-  fraction of the processed frame width (see :mod:`amon.scale`) so one
+  fraction of the processed frame width (see :mod:`amon.util.scale`) so one
   config survives ``preprocessing.scale`` changes.  Fractions are
   unreadable on a slider, so settings are shown as pixels at the
-  :data:`~amon.scale.REFERENCE_WIDTH_PX` reference width — the unit the
+  :data:`~amon.util.scale.REFERENCE_WIDTH_PX` reference width — the unit the
   defaults were originally authored in — and converted back on write.
 - **Sections instead of flat keys.**  Detector configs group knobs under
   ``segmentation`` / ``ocr`` / ``features``; a value is written into its
@@ -36,7 +36,7 @@ from amon.detectors import flatten_detector_config
 from amon.detectors.hud import HudDetector
 from amon.detectors.spatial import SpatialDetector
 from amon.plugins import load_class
-from amon.scale import REFERENCE_WIDTH_PX
+from amon.util.scale import REFERENCE_WIDTH_PX
 
 #: Decimal places kept when a pixel slider is converted into a fraction.
 _FRACTION_DIGITS = 10

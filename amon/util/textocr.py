@@ -35,7 +35,7 @@ CONFUSABLE = str.maketrans({"O": "0", "I": "1"})
 #: (weaker neighbours still contribute their best letter so words stay intact).
 DEFAULT_MIN_MATCH_SCORE = 0.45
 
-FONTS_DIR = Path(__file__).with_name("fonts")
+FONTS_DIR = Path(__file__).resolve().parent.parent / "fonts"
 DEFAULT_GLYPH_FONT = "VCR_OSD_MONO_1.001.ttf"
 
 
