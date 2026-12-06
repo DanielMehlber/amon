@@ -88,21 +88,45 @@ class TestSettingsTable:
         assert values["bright_threshold"] == 180
 
     def test_pixel_values_round_trip_through_fractions(self):
-        """Asserts width-relative settings survive the px → fraction → px conversion."""
+        """Asserts width-relative settings survive the widget → fraction → widget conversion."""
         for setting in SETTINGS:
             if not setting.scale:
                 continue
-            for value in (setting.start, setting.end, (setting.start + setting.end) // 2):
+            if setting.integer:
+                samples = (setting.start, setting.end, (setting.start + setting.end) // 2)
+            else:
+                samples = (setting.start, setting.end, (setting.start + setting.end) / 2)
+            for value in samples:
                 stored = setting.to_config(value)
-                assert setting.from_config(stored) == value
+                assert setting.from_config(stored) == pytest.approx(value)
 
-    def test_lengths_are_stored_relative_to_the_reference_width(self):
-        """Asserts a pixel slider is written as a fraction of the 1200 px reference."""
-        config = apply_settings(RAW_CONFIG, {"merge_kernel": 36})
+    def test_lengths_are_stored_as_percent_of_width(self):
+        """Asserts a percent slider is written as that percent of the frame width."""
+        config = apply_settings(RAW_CONFIG, {"merge_kernel": 3})
 
+        assert _hud_config(config)["segmentation"]["merge_kernel_rel"] == pytest.approx(
+            0.03
+        )
         assert _hud_config(config)["segmentation"]["merge_kernel_rel"] == pytest.approx(
             36 / REFERENCE_WIDTH_PX
         )
+
+    def test_percent_label_tracks_the_processed_width(self):
+        """Asserts 5% is 100 px on a 2000-wide frame and 50 px after a 50% scale."""
+        setting = next(item for item in SETTINGS if item.key == "merge_kernel")
+
+        assert setting.effect_pixels(5, 2000) == 100
+        assert setting.effect_pixels(5, 1000) == 50
+        assert setting.caption_for(5, None) == setting.caption
+        assert "100 px" in setting.caption_for(5, 2000)
+        assert "50 px" in setting.caption_for(5, 1000)
+
+    def test_area_label_scales_with_the_square_of_the_width(self):
+        """Asserts the area readout shrinks with the square of a downscaled frame."""
+        setting = next(item for item in SETTINGS if item.key == "min_element_area")
+
+        assert setting.effect_pixels(15, REFERENCE_WIDTH_PX) == 15
+        assert setting.effect_pixels(15, REFERENCE_WIDTH_PX // 2) == 4
 
     def test_areas_are_stored_relative_to_the_squared_width(self):
         """Asserts an area slider is written as a fraction of the squared reference width."""

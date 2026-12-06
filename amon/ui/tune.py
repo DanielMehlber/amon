@@ -37,7 +37,14 @@ from amon.ui.panel_offline import (
 )
 from amon.ui.preview import PreviewEngine, PreviewSnapshot
 from amon.ui.report import ACCENT, ACCENT_DARK
-from amon.ui.settings import GROUPS, Setting, current_values, save_settings, settings_for
+from amon.ui.settings import (
+    GROUPS,
+    SETTINGS,
+    Setting,
+    current_values,
+    save_settings,
+    settings_for,
+)
 from amon.sources import (
     list_video_source_options,
     source_label,
@@ -93,10 +100,11 @@ def build_app(
 
     source_section, source_select = _video_source_section(config, engine)
     sections, widgets = _settings_sections(config, values)
-    _watch_settings(widgets, engine)
+    sync_pixels, set_frame_width = _pixel_readout(widgets)
+    _watch_settings(widgets, engine, sync_pixels)
 
     template = _template()
-    preview, refresh = _preview_column(engine)
+    preview, refresh = _preview_column(engine, set_frame_width)
     refresh()
     if pn.state.curdoc is not None:
         pn.state.add_periodic_callback(refresh, period=int(1000 / REFRESH_HZ))
@@ -248,10 +256,50 @@ def _widget(setting: Setting, value) -> pn.widgets.Widget:
     )
 
 
-def _watch_settings(widgets: Widgets, engine: PreviewEngine) -> None:
+def _set_caption(widget: pn.widgets.Widget, text: str) -> None:
+    """Set the caption Panel shows, on ``label`` and on the legacy ``name``."""
+    if "label" in widget.param and widget.label != text:
+        widget.label = text
+    if "name" in widget.param and widget.name != text:
+        widget.name = text
+
+
+def _pixel_readout(widgets: Widgets):
+    """Keep each geometry slider's caption in pixels of the current frame.
+
+    The slider value stays a percent of width (or the relative area).  The
+    caption's pixel count is ``percent / 100 * processed width``, so it
+    follows ``preprocessing.scale`` as soon as the preview frame does.
+    """
+    width: Dict[str, Optional[int]] = {"px": None}
+
+    def sync() -> None:
+        frame_width = width["px"]
+        for setting in SETTINGS:
+            if not setting.scale:
+                continue
+            widget = widgets.get(setting.key)
+            if widget is None:
+                continue
+            _set_caption(widget, setting.caption_for(widget.value, frame_width))
+
+    def set_frame_width(frame_width: Optional[int]) -> None:
+        width["px"] = frame_width
+        sync()
+
+    return sync, set_frame_width
+
+
+def _watch_settings(
+    widgets: Widgets,
+    engine: PreviewEngine,
+    sync_pixels: Optional[Callable[[], None]] = None,
+) -> None:
     """Restart the preview calibration whenever a setting changes."""
 
     def on_change(_event) -> None:
+        if sync_pixels is not None:
+            sync_pixels()
         engine.apply({key: widget.value for key, widget in widgets.items()})
 
     for widget in widgets.values():
@@ -264,6 +312,7 @@ def _watch_settings(widgets: Widgets, engine: PreviewEngine) -> None:
 # --- preview column ----------------------------------------------------------
 def _preview_column(
     engine: PreviewEngine,
+    on_width: Optional[Callable[[Optional[int]], None]] = None,
 ) -> Tuple[pn.Column, Callable[[], None]]:
     """The annotated preview, plus the callback that refreshes it."""
     image = pn.pane.JPG(
@@ -278,6 +327,8 @@ def _preview_column(
     def refresh() -> None:
         snapshot = engine.snapshot()
         live = engine.config
+        if on_width is not None:
+            on_width(None if snapshot is None else snapshot.width)
         if snapshot is None:
             placeholder.object = _waiting_text(live, engine.error)
             return

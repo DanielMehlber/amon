@@ -260,10 +260,13 @@ job:
   help text, widget range and the `Target`(s) a value is written to.
   Everything else derives from it, so adding a knob to the UI means
   adding one `Setting`.  It also owns the two conversions the UI needs:
-  pixels at `REFERENCE_WIDTH_PX` ⇄ the stored `*_rel` fractions, and
-  section placement (a value goes into `segmentation` / `ocr` / `features`
+  length sliders are a percent of the processed frame width ⇄ the stored
+  `*_rel` fractions (areas stay a relative px² knob ⇄ `*_rel_sq`), and the
+  slider caption appends the pixel size on the current preview frame, which
+  follows `preprocessing.scale`.  Section placement puts a value into
+  `segmentation` / `ocr` / `features`
   unless the file already overrides it flatly, which would win during
-  `flatten_detector_config`).  `apply_settings()` is used for both the
+  `flatten_detector_config`.  `apply_settings()` is used for both the
   preview and saving; `save_settings()` writes the **raw** YAML document
   with the tuned values merged in, never the tree merged with `DEFAULTS`
   (that would freeze today's defaults into the file).

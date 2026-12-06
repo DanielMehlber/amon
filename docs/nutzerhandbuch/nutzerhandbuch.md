@@ -135,6 +135,18 @@ nutzt — und umgekehrt.
 | Texterkennung | Lesbarer Text oder Platzhalter `symbol-N` auf den Boxen |
 | Hintergrund-Tracking | Grüne Punkte für die Verzerrungserkennung |
 
+**Größen als Prozent der Breite**
+
+Abstände und Zeichengrößen stellt der Konfigurator als **Prozent der
+verarbeiteten Bildbreite** ein, nicht als feste Pixelzahl. In der
+Beschriftung des Reglers steht in Klammern, wie viele Pixel das auf dem
+Bild in der Vorschau gerade sind. Diese Zahl folgt der Bildgröße: 5 % von
+2000 px Breite sind 100 px; nach einem Downsampling auf 50 % sind es 50 px.
+In der YAML steht derselbe Anteil als Bruch: aus 5 % wird `0.05`. Die minimale
+Elementgröße ist ein Anteil der Breite im Quadrat; die Klammer zeigt die
+Fläche in px² auf dem aktuellen Bild und wird bei halber Breite etwa ein
+Viertel.
+
 Nach dem Anpassen der Regler aktualisiert sich die Vorschau innerhalb etwa
 einer Sekunde. Speichern erfolgt über **Speichern** am Ende der linken Spalte:
 

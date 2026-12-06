@@ -9,12 +9,14 @@ and never hard-codes a configuration path itself.
 
 Two conversions happen here so the rest of the code can stay simple:
 
-- **Pixels instead of fractions.**  Detector geometry is stored as a
+- **Percent instead of fractions.**  Detector geometry is stored as a
   fraction of the processed frame width (see :mod:`amon.util.scale`) so one
-  config survives ``preprocessing.scale`` changes.  Fractions are
-  unreadable on a slider, so settings are shown as pixels at the
-  :data:`~amon.util.scale.REFERENCE_WIDTH_PX` reference width — the unit the
-  defaults were originally authored in — and converted back on write.
+  config survives ``preprocessing.scale`` changes.  Length sliders edit that
+  fraction as a percent of width.  The tuning UI appends how many pixels
+  that percent is on the frame currently in the preview; the count follows
+  the processed width, including ``preprocessing.scale``.  Areas stay a
+  relative knob (fraction of width²) and only the appended px² count
+  tracks the current frame.
 - **Sections instead of flat keys.**  Detector configs group knobs under
   ``segmentation`` / ``ocr`` / ``features``; a value is written into its
   section unless the loaded file already carries it as a flat override
@@ -79,9 +81,10 @@ class SettingGroup:
 class Setting:
     """One tunable value: how to show it, and where to write it.
 
-    ``scale`` selects the pixel conversion: ``"width"`` for lengths,
-    ``"width_sq"`` for areas, empty for plain numbers.  ``options``
-    turns the setting into a discrete choice instead of a slider.
+    ``scale`` selects the conversion: ``"width"`` for lengths edited as a
+    percent of the processed frame width, ``"width_sq"`` for areas stored
+    as a fraction of width², empty for plain numbers.  ``options`` turns
+    the setting into a discrete choice instead of a slider.
     """
 
     key: str
@@ -119,7 +122,7 @@ class Setting:
     def to_config(self, value: Any) -> Any:
         """Convert a widget value into the form stored in the YAML."""
         if self.scale == "width":
-            return round(float(value) / REFERENCE_WIDTH_PX, _FRACTION_DIGITS)
+            return round(float(value) / 100.0, _FRACTION_DIGITS)
         if self.scale == "width_sq":
             reference = float(REFERENCE_WIDTH_PX) ** 2
             return round(float(value) / reference, _FRACTION_DIGITS)
@@ -131,13 +134,37 @@ class Setting:
         """Convert a stored value into a widget value (clamped to the range)."""
         value = float(stored)
         if self.scale == "width":
-            value *= REFERENCE_WIDTH_PX
+            value *= 100.0
         elif self.scale == "width_sq":
             value *= float(REFERENCE_WIDTH_PX) ** 2
         if self.options:
             return min(self.options, key=lambda option: abs(option - value))
         value = min(max(value, self.start), self.end)
         return int(round(value)) if self.integer else round(value, _FLOAT_DIGITS)
+
+    def effect_pixels(self, value: Any, width: Optional[int]) -> Optional[int]:
+        """Pixel size of this widget value on a processed frame of ``width``.
+
+        Lengths are a percent of that width.  Areas are reference px² and
+        scale with the square of the width.  ``None`` when the frame size
+        is not known yet.
+        """
+        if not self.scale or width is None or width <= 0:
+            return None
+        if self.scale == "width":
+            return int(round(float(value) / 100.0 * float(width)))
+        reference = float(REFERENCE_WIDTH_PX) ** 2
+        return int(round(float(value) / reference * float(width) * float(width)))
+
+    def caption_for(self, value: Any, width: Optional[int]) -> str:
+        """Slider caption, with the current frame's pixel size in parentheses."""
+        pixels = self.effect_pixels(value, width)
+        if pixels is None:
+            return self.caption
+        suffix = "px²" if self.scale == "width_sq" else "px"
+        if self.unit:
+            return f"{self.label} ({self.unit}, {pixels} {suffix})"
+        return f"{self.label} ({pixels} {suffix})"
 
     def current(self, config: Mapping[str, Any]) -> Any:
         """Widget value for this setting as configured in ``config``."""
@@ -245,26 +272,27 @@ SETTINGS: Tuple[Setting, ...] = (
         key="merge_kernel",
         group="hud",
         label="Zeichen-Zusammenführungsabstand",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
             "Bei höheren Werten verschmelzen einzeln erkannte Buchstaben zu Wörtern. "
-            "Zu kleine Werte sorgen für unnötige Zerlegung in einzelne Buchstaben."
+            "Zu kleine Werte sorgen für unnötige Zerlegung in einzelne Buchstaben. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("segmentation", "merge_kernel_rel", HudDetector),),
-        start=6,
-        end=72,
-        step=1,
-        integer=True,
+        start=0.5,
+        end=6.0,
+        step=0.1,
         scale="width",
     ),
     Setting(
         key="min_element_area",
         group="hud",
         label="Minimale Elementgröße",
-        unit="px² bei 1200 px Breite",
+        unit="relativ zur Breite²",
         help=(
-            "Alle HUD-Elemente unter dieser Größe werden ausgemustert. Das verhindert, " \
-            "dass kleine Punkte oder Flecken als HUD erkannt werden."
+            "Alle HUD-Elemente unter dieser Größe werden ausgemustert. Das verhindert, "
+            "dass kleine Punkte oder Flecken als HUD erkannt werden. "
+            "Die Klammer zeigt die Fläche auf dem aktuellen Bild."
         ),
         targets=(Target("segmentation", "min_element_area_rel_sq", HudDetector),),
         start=2,
@@ -277,16 +305,16 @@ SETTINGS: Tuple[Setting, ...] = (
         key="search_margin",
         group="hud",
         label="Element-Suchfenster",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
-            "Toleranz für Offset von HUD-Elementen. Kleiner: Leichte Verschiebungen führen " \
-            "schneller zu Anomaliemeldungen."
+            "Toleranz für Offset von HUD-Elementen. Kleiner: Leichte Verschiebungen führen "
+            "schneller zu Anomaliemeldungen. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("segmentation", "search_margin_rel", HudDetector),),
-        start=4,
-        end=60,
-        step=1,
-        integer=True,
+        start=0.3,
+        end=5.0,
+        step=0.1,
         scale="width",
     ),
     Setting(
@@ -323,48 +351,48 @@ SETTINGS: Tuple[Setting, ...] = (
         key="glyph_crop_pad",
         group="ocr",
         label="Zuschnitt-Rand um Text",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
             "Extra-Rand vor dem Lesen. Höher: weiche Ränder (z. B. S) bleiben "
-            "vollständig. Niedriger: weniger Tinte von Nachbarn."
+            "vollständig. Niedriger: weniger Tinte von Nachbarn. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("ocr", "glyph_crop_pad_rel", HudDetector),),
         start=0,
-        end=20,
-        step=1,
-        integer=True,
+        end=1.7,
+        step=0.1,
         scale="width",
     ),
     Setting(
         key="min_glyph_height",
         group="ocr",
         label="Kleinste Zeichenhöhe",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
             "Kleinere HUD-Elemente werden nicht als Zeichen gesehen. Höher: Rauschen weg. Niedriger: kleine "
-            "Glyphen — Schmutz kann zu Buchstaben werden."
+            "Glyphen — Schmutz kann zu Buchstaben werden. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("ocr", "min_glyph_height_rel", HudDetector),),
-        start=2,
-        end=40,
-        step=1,
-        integer=True,
+        start=0.2,
+        end=3.3,
+        step=0.1,
         scale="width",
     ),
     Setting(
         key="max_glyph_height",
         group="ocr",
         label="Größte Zeichenhöhe",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
-            "Größere HUD-Elemente werden keine Zeichen. Begrenzt die Fehlzuordnung von größeren " \
-            "HUD Flächen zu Buchstaben."
+            "Größere HUD-Elemente werden keine Zeichen. Begrenzt die Fehlzuordnung von größeren "
+            "HUD Flächen zu Buchstaben. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("ocr", "max_glyph_height_rel", HudDetector),),
-        start=40,
-        end=300,
-        step=5,
-        integer=True,
+        start=3.3,
+        end=25,
+        step=0.1,
         scale="width",
     ),
     # --- background tracking -----------------------------------------------
@@ -399,33 +427,33 @@ SETTINGS: Tuple[Setting, ...] = (
         key="corner_min_distance",
         group="spatial",
         label="Minimaler Punktabstand",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
             "Höher: Punkte verteilen sich über die Szene. Niedriger: dichte "
-            "Cluster auf starker Textur."
+            "Cluster auf starker Textur. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("features", "corner_min_distance_rel", SpatialDetector),),
-        start=2,
-        end=40,
-        step=1,
-        integer=True,
+        start=0.2,
+        end=3.3,
+        step=0.1,
         scale="width",
     ),
     Setting(
         key="exclusion_dilate",
         group="spatial",
         label="HUD-Sicherheitsabstand",
-        unit="px bei 1200 px Breite",
+        unit="% der Breite",
         help=(
             "Sperrzone um Overlay-Pixel. Höher: Overlay-Bewegung nicht als "
             "Verzerrung; weniger Hintergrund. Niedriger: mehr Abdeckung, "
-            "HUD-Ränder können als Verzerrung zählen."
+            "HUD-Ränder können als Verzerrung zählen. "
+            "Die Klammer zeigt die Pixel auf dem aktuellen Bild."
         ),
         targets=(Target("segmentation", "exclusion_dilate_rel", SpatialDetector),),
-        start=4,
-        end=60,
-        step=1,
-        integer=True,
+        start=0.3,
+        end=5.0,
+        step=0.1,
         scale="width",
     ),
 )

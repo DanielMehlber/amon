@@ -205,7 +205,12 @@ blink rate, green dots for the tracked background points.  The settings
 column scrolls on its own; the preview stays fixed.  Moving a slider
 recalibrates with the new value, so the effect is visible after about a
 second.  Hover the question mark next to a slider to see what the value
-does and which configuration key it writes.
+does and which configuration key it writes.  Length sliders are a percent
+of the processed frame width; the label shows, in parentheses, how many
+pixels that percent is on the preview.  Halving the image size halves
+those pixel counts, while the stored fraction stays the same.  The minimum
+element area is relative to the square of the width; its parenthesis shows
+px² on the current frame.
 
 | Group | Affects |
 |---|---|
