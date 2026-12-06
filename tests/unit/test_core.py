@@ -53,6 +53,24 @@ class TestConfig:
         assert config["aggregation"]["suppresses"] == {"temporal/flicker": ["*"]}
         assert "temporal/contrast" not in config["aggregation"]["suppresses"]
 
+    def test_empty_yaml_section_keeps_mapping_defaults(self, tmp_path):
+        """Asserts that a comment-only YAML section does not wipe mapping defaults."""
+        path = tmp_path / "c.yaml"
+        path.write_text("preprocessing:\n  # scale: 50\n", encoding="utf-8")
+        config = load_config(path)
+        assert config["preprocessing"] == DEFAULTS["preprocessing"]
+
+    def test_null_does_not_replace_a_mapping_default(self):
+        """Asserts that an explicit null leaves an existing mapping default in place."""
+        config = merge_defaults({"preprocessing": None, "media": None})
+        assert config["preprocessing"]["scale"] == 100
+        assert config["media"]["lead_seconds"] == DEFAULTS["media"]["lead_seconds"]
+
+    def test_scalar_null_still_overrides(self):
+        """Asserts that null still replaces a scalar default."""
+        config = merge_defaults({"session_name": None})
+        assert config["session_name"] is None
+
     def test_load_config(self, tmp_path):
         """Asserts that load_config applies YAML overrides and fills remaining defaults."""
         path = tmp_path / "c.yaml"

@@ -70,6 +70,14 @@ def _restore_signal(signum, previous) -> None:
     except (OSError, ValueError):
         pass
 
+
+def _preprocessing_scale(config: dict):
+    """Percent scale from config, including when the section was loaded as null."""
+    section = config.get("preprocessing") or {}
+    scale = section.get("scale", 100)
+    return 100 if scale is None else scale
+
+
 #: Length of the annotated calibration review clip.
 CALIBRATION_CLIP_SECONDS = 2.0
 
@@ -179,7 +187,7 @@ class Pipeline:
                     if self._frame_size is None:
                         height, width = frame.image.shape[:2]
                         self._frame_size = (width, height)
-                        scale = self.config.get("preprocessing", {}).get("scale", 100)
+                        scale = _preprocessing_scale(self.config)
                         log.info(
                             "frame size %dx%d @ %.2f fps (preprocessing scale %s%%)",
                             width,
@@ -270,7 +278,7 @@ class Pipeline:
                 self._detector_of[anomaly_id] = detector
         if self._frame_size is not None:
             width, height = self._frame_size
-            scale = self.config.get("preprocessing", {}).get("scale", 100)
+            scale = _preprocessing_scale(self.config)
             annotations["frame"] = {
                 "width": int(width),
                 "height": int(height),

@@ -93,10 +93,18 @@ def load_config(path: Union[str, Path]) -> dict:
 
 
 def deep_merge(base: dict, override: dict) -> dict:
-    """Recursively merge ``override`` into ``base`` (dicts only; lists replace)."""
+    """Recursively merge ``override`` into ``base`` (dicts only; lists replace).
+
+    A ``None`` override does not replace an existing mapping.  PyYAML loads a
+    key whose children are all comments (``preprocessing:`` with nothing but
+    ``#`` lines) as ``null``, and that must keep the framework defaults.
+    """
     for key, value in override.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
-            deep_merge(base[key], value)
+        current = base.get(key)
+        if value is None and isinstance(current, dict):
+            continue
+        if isinstance(value, dict) and isinstance(current, dict):
+            deep_merge(current, value)
         else:
             base[key] = value
     return base
