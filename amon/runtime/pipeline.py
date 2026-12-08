@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import signal
+import time
 from collections import deque
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -82,6 +83,9 @@ def _preprocessing_scale(config: dict):
 CALIBRATION_CLIP_SECONDS = 2.0
 
 #: How often ongoing events are refreshed in the DB for live report views.
+#: Measured in wall-clock seconds (not video timestamps) so non-realtime
+#: file playback — which can run many times faster than the GIF worker —
+#: does not flood the bounded background queue with open refreshes.
 OPEN_SYNC_INTERVAL_SECONDS = 1.0
 
 
@@ -123,7 +127,7 @@ class Pipeline:
         self._clips: Dict[str, List[Tuple[float, np.ndarray]]] = {}
         self._region_timelines: Dict[str, List[Tuple[float, list]]] = {}
         self._enrichment: Dict[str, Tuple[dict, list]] = {}
-        self._last_open_sync = 0.0
+        self._last_open_sync = time.monotonic()
         self._max_clip_frames: int = 0  # set once fps is known in run()
         self._clip_interval = 0.0
         self._worker_check_counter = 0
@@ -361,11 +365,12 @@ class Pipeline:
         for anomaly_id in list(self._clips):
             self._refresh_enrichment(anomaly_id)
 
-        if frame.timestamp - self._last_open_sync >= OPEN_SYNC_INTERVAL_SECONDS:
+        now = time.monotonic()
+        if now - self._last_open_sync >= OPEN_SYNC_INTERVAL_SECONDS:
             for anomaly_id in self.aggregator.peek_open():
                 if anomaly_id not in opened:
                     self._publish_open(anomaly_id, worker)
-            self._last_open_sync = frame.timestamp
+            self._last_open_sync = now
 
         for anomaly_id, clip in self._clips.items():
             if (

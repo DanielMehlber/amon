@@ -248,9 +248,9 @@ outside the monitor process.
 
 `BackgroundWorker` owns a **bounded** `multiprocessing.Queue`
 (`media.queue_maxsize`, default 8) and a worker process. Ongoing refreshes
-are dropped when the queue is full; final events apply back-pressure, then
-degrade to a DB-only write (no evidence frames) rather than aborting the
-session. Each worker job is isolated with try/except so one failure cannot
+are paced on **wall clock** (not video time) and dropped when the queue is
+full; final events apply back-pressure, then degrade to a DB-only write
+(no evidence frames) rather than aborting the session. Each worker job is isolated with try/except so one failure cannot
 kill the process. The pipeline aborts if the worker process dies so RAM
 cannot grow without bound. Evidence clips are captured at `gif_max_fps`
 (not full source rate) and clipped to `media.max_clip_seconds`. A media
