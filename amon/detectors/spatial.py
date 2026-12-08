@@ -2,16 +2,21 @@
 
 During calibration the detector builds a *baseline image* as the temporal
 median of sampled calibration frames (removing transient content) and
-detects stable Shi-Tomasi corner features on it. Pixels that were ever
-bright during calibration - HUD overlays - are dilated and excluded, so
-HUD changes never influence this detector.
+detects stable Shi-Tomasi corner features on it. Tracking points are
+placed only on the background. An exclusion mask removes:
+
+- dilated bright HUD ink (pixels above ``bright_threshold``);
+- filled HUD component boxes (so natural corners of overlays against the
+  background cannot become points even when those corner pixels are dark);
+- a screen-edge border (frame edges and corners).
 
 In detection mode every feature point is tracked from the baseline image
 into the current frame with pyramidal Lucas-Kanade optical flow.  A
-forward-backward consistency check discards unreliable tracks. The
-anomaly intensity ``spatial/distortion`` is the third-largest point
-displacement in pixels: a genuine distortion moves a cluster of points,
-while the ranking makes single-point outliers harmless.
+forward-backward consistency check discards unreliable tracks. Points that
+land on the live exclusion mask are ignored. The anomaly intensity
+``spatial/distortion`` is the third-largest point displacement in pixels:
+a genuine distortion moves a cluster of points, while the ranking makes
+single-point outliers harmless.
 
 The detection threshold is calibrated by measuring displacement jitter of
 the calibration frames against the baseline.
@@ -47,6 +52,10 @@ class SpatialDetector(Detector):
             "segmentation": {
                 "bright_threshold": 220,  # HUD brightness (matches HudDetector)
                 "exclusion_dilate_rel": 21 / _W,  # was 21 px
+                # Frame border where points must not be placed or counted.
+                "edge_margin_rel": 24 / _W,  # was 24 px
+                # Extra pad when filling HUD component boxes into the mask.
+                "hud_box_pad_rel": 6 / _W,  # was 6 px
             },
             "features": {
                 "max_corners": 150,
@@ -87,6 +96,45 @@ class SpatialDetector(Detector):
             self.config[key], self._frame_width, minimum=minimum
         )
 
+    def _tracking_exclusion_mask(self, bright: np.ndarray) -> np.ndarray:
+        """Build the mask of pixels that must not host / count as track points.
+
+        Combines the legacy dilated bright-HUD ink with filled HUD component
+        boxes (natural overlay corners) and a screen-edge border.
+        """
+        height, width = bright.shape[:2]
+        bright_u8 = bright.astype(np.uint8)
+
+        # Dilate bright ink by the configured radius (anti-aliased fringe).
+        dilate = max(3, self._length_px("exclusion_dilate_rel"))
+        kernel = np.ones((dilate, dilate), np.uint8)
+        excluded = cv2.dilate(bright_u8, kernel)
+
+        # Fill each HUD blob's bounding box so dark corners of the overlay
+        # against the scene cannot become Shi-Tomasi points.
+        merge = max(3, dilate)
+        merge_kernel = np.ones((merge, merge), np.uint8)
+        blobs = cv2.dilate(bright_u8, merge_kernel)
+        count, _labels, stats, _ = cv2.connectedComponentsWithStats(blobs)
+        pad = self._length_px("hud_box_pad_rel")
+        min_area = max(8, pad * pad)
+        for i in range(1, count):
+            x, y, box_w, box_h, area = stats[i]
+            if int(area) < min_area:
+                continue
+            x0, y0 = max(0, int(x) - pad), max(0, int(y) - pad)
+            x1 = min(width, int(x) + int(box_w) + pad)
+            y1 = min(height, int(y) + int(box_h) + pad)
+            excluded[y0:y1, x0:x1] = 1
+
+        margin = self._length_px("edge_margin_rel")
+        if margin > 0:
+            excluded[:margin, :] = 1
+            excluded[-margin:, :] = 1
+            excluded[:, :margin] = 1
+            excluded[:, -margin:] = 1
+        return excluded
+
     # --- calibration ------------------------------------------------------
     def _calibrate(self, frame: Frame) -> None:
         gray = cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)
@@ -104,9 +152,7 @@ class SpatialDetector(Detector):
         samples = self._grays[::stride]
         self._baseline = np.median(np.stack(samples), axis=0).astype(np.uint8)
 
-        dilate = max(3, self._length_px("exclusion_dilate_rel") * 3)
-        kernel = np.ones((dilate, dilate), np.uint8)
-        excluded = cv2.dilate(self._bright.astype(np.uint8), kernel)
+        excluded = self._tracking_exclusion_mask(self._bright)
 
         # Find the corner features in the baseline image
         # using Shi-Tomasi corner detection (which is the default)
@@ -168,24 +214,22 @@ class SpatialDetector(Detector):
         displacement = np.linalg.norm((fwd - self._points).reshape(-1, 2), axis=1)
         displacement[~valid] = 0.0
 
-        # Ignore points under (or next to) bright HUD pixels so overlay
-        # motion/blink cannot register as background distortion.
+        # Ignore points on the live exclusion mask (bright HUD, HUD boxes,
+        # screen edge) so overlay motion and border corners cannot score.
         if displacement.any():
             thr = int(self.config["bright_threshold"])
-            dilate = max(3, self._length_px("exclusion_dilate_rel") * 3)
-            kernel = np.ones((dilate, dilate), np.uint8)
-            hud = cv2.dilate((gray > thr).astype(np.uint8), kernel)
-            h, w = hud.shape[:2]
+            excluded = self._tracking_exclusion_mask(gray > thr)
+            height, width = excluded.shape[:2]
 
-            def _on_hud(pts: np.ndarray) -> np.ndarray:
+            def _on_excluded(pts: np.ndarray) -> np.ndarray:
                 rounded = np.round(pts.reshape(-1, 2)).astype(int)
                 flags = np.zeros(len(rounded), dtype=bool)
                 for i, (x, y) in enumerate(rounded):
-                    if 0 <= x < w and 0 <= y < h and hud[y, x]:
+                    if 0 <= x < width and 0 <= y < height and excluded[y, x]:
                         flags[i] = True
                 return flags
 
-            displacement[_on_hud(self._points) | _on_hud(fwd)] = 0.0
+            displacement[_on_excluded(self._points) | _on_excluded(fwd)] = 0.0
 
         # Record the regions of the moved keypoints.
         if record_regions:

@@ -167,15 +167,25 @@ box so anti-aliased glyph edges are not clipped; glyphs scoring below
 `min_glyph_match_score` are not forced
 to a letter — icon-only or unreadable crops become `symbol-1`,
 `symbol-2`, … for both calibrated element IDs and unexpected `/new`
-overlays) and the blink toggle rate. Detection re-locates each element
-inside a search window around its
-calibrated box and emits four intensities: normalised Levenshtein text
-distance, centroid shift (px), relative box-area change, and toggle-rate
-deviation over a sliding window (covers frequency change and blink
-start/stop with a single metric). Unexpected overlays each get a channel
+overlays) and the blink toggle rate (and ``on_ratio``). Each calibrated
+element has a centre. ``search_margin_rel`` is a fraction of the processed
+frame width (default 20/1200) and is the identity tolerance. While the
+label centre stays inside that margin of the calibrated element, it is the
+same element: text change, size change, and blink still apply. A centre
+outside that margin leaves the original element absent, and a bright blob
+elsewhere is a new overlay. There is no ``hud/<id>/position`` channel.
+Intensities are normalised Levenshtein text distance, relative box-area
+change, toggle-rate deviation over the blink window, and
+``hud/<id>/missing``. A steadily visible element (``on_ratio`` near 1, not
+a blinker) raises ``missing`` after it has been absent for the blink window
+(default 2 s). Shorter gaps, including a normal blink-off half-cycle, stay
+quiet. Blinkers raise ``hud/<id>/blink`` when they stop or stay absent long
+enough for the window to fill, including slow blinkers whose calibrated
+toggle rate is below ``blink_floor`` (about 1 Hz); the same metric covers a
+frequency change. Unexpected overlays each get a channel
 ``hud/<slug>/new`` named from the **first** OCR reading (letters or digits);
 continuity is by centroid so later glyph rewrites do not open a second
-event or calibrated-style text/position/size/blink anomalies.
+event or calibrated-style text/size/blink/missing anomalies.
 
 ### Spatial detector (`detectors/spatial.py`)
 
@@ -211,7 +221,12 @@ Defaults are **empty**: every rule must be listed in the session YAML
 (deep-merge would otherwise keep omitted default keys forever).
 ``*`` matches any path span with no capture binding; ``#`` matches one
 segment and binds across suppressor/target when both sides use the same
-``#`` count (`hud/#/size` only suppresses `hud/#/text` of that element).
+``#`` count (`hud/#/size` suppresses `hud/#/text` of that element only).
+There is no position suppressor. ``temporal/flicker`` suppresses every
+other channel, so HUD element events are not counted while the picture is
+flickering: visibility and blink cannot be measured then.
+``temporal/contrast`` suppresses ``hud/*`` during a global brightness crush,
+for the same reason. Noise does not suppress HUD text.
 While a suppressor is raw-active - and for `suppression_linger_seconds`
 after a *sustained* suppressor subsides, giving windowed metrics time to
 drain - matching targets cannot open events.

@@ -11,7 +11,7 @@ specialists and explain *why* each method fits the anomaly-detection problem.
 | [Overview](algorithms/overview.md) | How the pieces fit together |
 | [Threshold calibration](algorithms/threshold-calibration.md) | Learning “normal” without manual tuning |
 | [Temporal anomalies](algorithms/temporal.md) | Noise, flicker, contrast changes |
-| [HUD anomalies](algorithms/hud.md) | Text, position, size, blink changes |
+| [HUD anomalies](algorithms/hud.md) | Text, size, blink, disappearance, and new overlays |
 | [Spatial anomalies](algorithms/spatial.md) | Background distortion (HUD ignored) |
 | [Event aggregation](algorithms/event-aggregation.md) | One event per occurrence, fewer false positives |
 

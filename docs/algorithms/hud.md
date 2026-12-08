@@ -53,14 +53,24 @@ anti-aliased edges survive binarization.
 **Anomaly use:** Text change = high **edit distance** between the live
 reading and the calibrated string.
 
-## Position and size
+## Identity, size, and disappearance
 
-**Position:** Compare the **centroid** (average x,y) of bright pixels in
-the element’s search window to the calibrated centroid. A shifted label
-moves the centroid.
+**Identity:** Each calibrated element has a **centre**. `search_margin_rel`
+is a fraction of the processed frame width (default `20/1200`). That margin
+is the **identity tolerance**. While the label centre stays inside the
+margin of the calibrated element, it is the same element: text change, size
+change, and blink still apply. A centre outside that margin leaves the
+original element absent, and a bright blob elsewhere is a new overlay
+(`hud/<slug>/new`). There is no `hud/<id>/position` channel.
 
 **Size:** Compare the **bounding-box area** to calibration. A zoomed or
-shrunk overlay changes area even if text is unchanged.
+shrunk overlay changes area even if text is unchanged. Size of an element
+suppresses that same element's text. There is no position suppressor.
+
+**Disappearance:** A steadily visible element (`on_ratio` near 1, not a
+blinker) raises `hud/<id>/missing` after it has been absent for the blink
+window (`blink_window_seconds`, default 2 s). Shorter gaps, including a
+normal blink-off half-cycle, leave `missing` quiet.
 
 ## Blink detection (toggle rate)
 
@@ -69,31 +79,41 @@ others**. Count how often visibility flips inside a sliding time window —
 that is the **toggle rate** (toggles per second). A 2 Hz blink flips ~4
 times per second.
 
-**Anomalies detected with one metric:**
+**Anomalies on this metric:**
 
 - **Frequency change** — toggle rate drifts from calibration (e.g. alarm
   flashing faster).
-- **Blink start/stop** — element stays always on or always off compared
-  to a normally blinking icon (toggle rate drops toward zero).
+- **Blink stop** — a blinker raises `hud/<id>/blink` when it stops or stays
+  absent long enough for the window to fill. That includes a slow blinker
+  whose calibrated toggle rate sits below `blink_floor` (about 1 Hz).
 
 The detector waits until the sliding window is full before judging blink,
-so brief gaps during a normal blink do not false-trigger.
+so a brief gap during a normal blink stays quiet. Disappearance of a
+steadily visible element is `hud/<id>/missing`.
+
+During temporal flicker, HUD element events are not counted, because
+visibility and blink cannot be measured while the picture is flickering.
+`temporal/flicker` suppresses every other channel. During temporal contrast
+(a global brightness crush), HUD element events are likewise not counted
+(`temporal/contrast` suppresses `hud/*`). Noise does not suppress HUD text.
 
 ## Unexpected / new text
 
 **Idea:** Calibration records a *known cover* — each element’s box plus the
-search margin. Any later bright blob **outside** that cover that OCR reads
-as non-empty text (letters or digits) is an unexpected overlay.
+identity margin (`search_margin_rel`). A bright blob whose centre lies
+outside that cover is an unexpected overlay. The calibrated element is
+absent; the blob is a new overlay, `hud/<slug>/new`.
 
 **Anomaly ID:** `hud/<slug>/new` — named once from the **first** OCR reading
 (e.g. `ALERT` → `hud/alert/new`, `1000` → `hud/1000/new`). Continuity across
 frames is by **centroid** (`new_match_distance_rel × frame width`): if
 the overlay rewrites
 its glyphs, blinks, or resizes in place, the same channel stays open until
-the blob disappears. Runtime overlays never emit calibrated-style
-`text` / `position` / `size` / `blink` anomalies. Tracks older than
-`new_track_ttl_seconds` are pruned and their dynamic thresholds dropped so
-multi-day runs cannot accumulate one map entry per historical overlay.
+the blob disappears. Runtime overlays stay on `/new` and do not emit
+calibrated-style `text` / `size` / `blink` / `missing` anomalies. Tracks
+older than `new_track_ttl_seconds` are pruned and their dynamic thresholds
+dropped so multi-day runs cannot accumulate one map entry per historical
+overlay.
 
 Bright non-text icons (dots, crosshairs, etc.) whose glyph scores stay below
 `min_glyph_match_score` spawn as `hud/symbol-N/new` rather than a false
@@ -102,6 +122,8 @@ fails for a frame.
 
 ## Per-element anomaly IDs
 
-Each **calibrated** HUD element gets its own namespace, e.g. `hud/cam01/text`,
-`hud/rec/blink`. Unexpected overlays use position-tracked `/new` channels
-frozen at first sighting.
+Each **calibrated** HUD element gets its own namespace:
+`hud/<id>/text`, `hud/<id>/size`, `hud/<id>/blink`, and `hud/<id>/missing`
+(for example `hud/cam01/text`, `hud/rec/blink`). There is no
+`hud/<id>/position`. Unexpected overlays use centroid-tracked `/new`
+channels frozen at first sighting.

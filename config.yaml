@@ -25,9 +25,9 @@ detectors:
     config:
       tolerance:
         text: 1.0
-        position: 1.2
         size: 1.2
         blink: 1.0
+        missing: 1.0
         new: 1.0
   - class: amon.detectors.spatial.SpatialDetector
     config:
@@ -41,8 +41,8 @@ aggregation:
   suppresses:
     temporal/flicker: ["*"]
     temporal/noise: ["temporal/contrast"]
-    hud/#/size: ["hud/#/text", "hud/#/position"]
-    hud/#/position: ["hud/#/text"]
+    temporal/contrast: ["hud/*"]
+    hud/#/size: ["hud/#/text"]
 
 media:
   max_clip_seconds: 6.0

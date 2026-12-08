@@ -1,13 +1,15 @@
 """Unit tests for anomaly aggregation and suppression rules."""
 
 import pytest
+
+from amon.config import DEFAULTS
 from amon.runtime.aggregate import EventAggregator, Reading, SuppressionRules
 RULES = SuppressionRules(
     {
         "temporal/flicker": ["*"],
         "temporal/noise": ["temporal/contrast", "hud/*"],
-        "hud/#/size": ["hud/#/text", "hud/#/position"],
-        "hud/#/position": ["hud/#/text"],
+        "temporal/contrast": ["hud/*"],
+        "hud/#/size": ["hud/#/text"],
     }
 )
 
@@ -26,13 +28,10 @@ class TestSuppressionRules:
         assert RULES.suppressed("hud/alert/new", active)
 
     def test_hash_binds_same_element_only(self):
-        """Asserts that ``#`` scopes size/position suppression to the same HUD element."""
+        """Asserts that ``#`` scopes size suppression to the same HUD element."""
         active = {"hud/cam01/size", "hud/rec/text"}
         assert not RULES.suppressed("hud/rec/text", active)
         assert RULES.suppressed("hud/cam01/text", {"hud/cam01/size", "hud/cam01/text"})
-        assert RULES.suppressed(
-            "hud/cam01/position", {"hud/cam01/size", "hud/cam01/position"}
-        )
 
     def test_star_does_not_bind_across_elements(self):
         """``*`` matches freely — size on cam suppresses text on *any* element."""
@@ -40,16 +39,9 @@ class TestSuppressionRules:
         assert any_element.suppressed("hud/rec/text", {"hud/cam01/size"})
 
     def test_parallel_hud_changes_are_not_cross_suppressed(self):
-        """Size on one element must not hide text/position on another."""
-        active = {"hud/cam01/size", "hud/temp22/text", "hud/temp22/position"}
+        """Size on one element must not hide text on another; same-element size still suppresses text."""
+        active = {"hud/cam01/size", "hud/temp22/text"}
         assert not RULES.suppressed("hud/temp22/text", {"hud/cam01/size", "hud/temp22/text"})
-        assert not RULES.suppressed(
-            "hud/temp22/position", {"hud/cam01/size", "hud/temp22/position"}
-        )
-        # Same-element position still suppresses that element's text.
-        assert RULES.suppressed(
-            "hud/temp22/text", {"hud/temp22/position", "hud/temp22/text"}
-        )
         assert RULES.suppressed("hud/cam01/text", active | {"hud/cam01/text"})
 
 def make_aggregator(**overrides):
@@ -148,13 +140,8 @@ class TestEventAggregator:
         assert discarded == []
 
     def test_parallel_hud_anomalies_create_separate_events(self):
-        """Asserts that text and position on different HUD elements each produce their own event."""
-        agg = make_aggregator(
-            suppresses={
-                "hud/#/size": ["hud/#/text", "hud/#/position"],
-                "hud/#/position": ["hud/#/text"],
-            }
-        )
+        """Text on two HUD elements each produce an event; there is no position channel."""
+        agg = make_aggregator(suppresses={"hud/#/size": ["hud/#/text"]})
         closed = []
         for i in range(40):
             t = i * 0.1
@@ -163,21 +150,19 @@ class TestEventAggregator:
                 t,
                 {
                     "hud/cam01/text": Reading(above, 1.0, "hud"),
-                    "hud/temp22/position": Reading(above, 1.0, "hud"),
+                    "hud/temp22/text": Reading(above, 1.0, "hud"),
                 },
             )
             closed.extend(c)
         closed.extend(agg.flush()[0])
         by_id = {e.anomaly_id: e for e in closed}
-        assert set(by_id) == {"hud/cam01/text", "hud/temp22/position"}
+        assert set(by_id) == {"hud/cam01/text", "hud/temp22/text"}
         assert by_id["hud/cam01/text"].duration == pytest.approx(2.0)
-        assert by_id["hud/temp22/position"].duration == pytest.approx(2.0)
+        assert by_id["hud/temp22/text"].duration == pytest.approx(2.0)
 
     def test_same_element_size_still_suppresses_its_text(self):
         """Asserts that size suppresses same-element text while other elements still emit."""
-        agg = make_aggregator(
-            suppresses={"hud/#/size": ["hud/#/text", "hud/#/position"]}
-        )
+        agg = make_aggregator(suppresses={"hud/#/size": ["hud/#/text"]})
         closed = []
         for i in range(40):
             t = i * 0.1
@@ -228,3 +213,67 @@ class TestEventAggregator:
         closed2.extend(agg.flush()[0])
         assert len(closed2) == 1
         assert closed2[0].start == pytest.approx(4.5)
+
+    def test_flicker_suppresses_hud_missing_until_linger_ends(self):
+        """S-27: temporal/flicker must keep hud/cam01/missing closed until suppression_linger_seconds after flicker ends."""
+        aggregation = DEFAULTS["aggregation"]
+        linger = float(aggregation["suppression_linger_seconds"])
+        flicker_end = 15.0
+        agg = EventAggregator(
+            {
+                "cooldown_seconds": aggregation["cooldown_seconds"],
+                "min_duration_seconds": aggregation["min_duration_seconds"],
+                "suppression_linger_seconds": linger,
+                "suppresses": {
+                    "temporal/flicker": ["*"],
+                    "temporal/noise": ["temporal/contrast"],
+                    "temporal/contrast": ["hud/*"],
+                    "hud/#/size": ["hud/#/text"],
+                },
+            }
+        )
+        opened_at = []
+        for i in range(120, 221):
+            t = round(i * 0.1, 1)
+            readings = {}
+            if 12.0 <= t < flicker_end:
+                readings["temporal/flicker"] = Reading(10.0, 1.0, "temporal")
+            if flicker_end <= t < 22.0:
+                readings["hud/cam01/missing"] = Reading(10.0, 1.0, "hud")
+            opened, _, _ = agg.update(t, readings)
+            if "hud/cam01/missing" in opened:
+                opened_at.append(t)
+        assert len(opened_at) == 1
+        assert opened_at[0] >= flicker_end + linger - 1e-9
+        assert opened_at[0] == pytest.approx(flicker_end + linger)
+
+    def test_contrast_suppresses_hud_blink_and_missing(self):
+        """S-29: temporal/contrast must keep hud/cam01/blink and hud/cam01/missing from opening while contrast is above threshold."""
+        agg = EventAggregator(
+            {
+                "cooldown_seconds": 0.5,
+                "min_duration_seconds": 0.4,
+                "suppresses": {
+                    "temporal/flicker": ["*"],
+                    "temporal/contrast": ["hud/*"],
+                    "hud/#/size": ["hud/#/text"],
+                },
+            }
+        )
+        opened = []
+        for i in range(40):
+            t = round(i * 0.1, 1)
+            above = 1.0 <= t <= 3.0
+            o, _, _ = agg.update(
+                t,
+                {
+                    "temporal/contrast": Reading(5.0 if above else 0.0, 1.0, "temporal"),
+                    "hud/cam01/blink": Reading(5.0 if above else 0.0, 1.0, "hud"),
+                    "hud/cam01/missing": Reading(5.0 if above else 0.0, 1.0, "hud"),
+                },
+            )
+            if above:
+                opened.extend(o)
+        assert "temporal/contrast" in opened
+        assert "hud/cam01/blink" not in opened
+        assert "hud/cam01/missing" not in opened

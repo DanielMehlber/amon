@@ -132,9 +132,9 @@ werden zu **einem Ereignis** aggregiert.
 | Temporal | `temporal/flicker` | Anhaltendes Flackern / Helligkeitsoszillation |
 | Temporal | `temporal/contrast` | Anhaltende Kontrastabweichung |
 | HUD | `hud/<id>/text` | Textänderung eines kalibrierten Elements |
-| HUD | `hud/<id>/position` | Positionsänderung |
 | HUD | `hud/<id>/size` | Größenänderung |
 | HUD | `hud/<id>/blink` | Änderung des Blinkverhaltens |
+| HUD | `hud/<id>/missing` | Ausbleiben eines stetig sichtbaren Elements |
 | HUD | `hud/<id>/new` | Neu erschienenes Overlay (Text oder Symbol) |
 | Spatial | `spatial/distortion` | Lokalisierte Störung / Verzerrung des Hintergrunds |
 
@@ -142,12 +142,32 @@ Neu erscheinende nicht-textuelle Markierungen (z. B. Fadenkreuz, Punkt)
 werden als Symbol-Overlays (`symbol-…`) geführt, nicht als falsche
 Buchstaben.
 
+`hud/<id>/position` gibt es nicht. Jedes kalibrierte Element hat einen
+Mittelpunkt. `search_margin_rel` (Anteil der verarbeiteten Bildbreite,
+Standard 20/1200) ist der Identitätsabstand. Bleibt der Mittelpunkt des
+Labels darin, ist es dasselbe Element: Textänderung, Größenänderung und
+Blinken gelten weiter. Liegt er außerhalb, ist das ursprüngliche Element
+abwesend, und ein heller Fleck anderswo ist ein neues Overlay
+(`hud/<slug>/new`).
+
+Ein stetig sichtbares Element (`on_ratio` nahe 1, kein Blinker) meldet
+`hud/<id>/missing`, sobald es für das Blinkfenster (Standard 2 s) fehlt.
+Kürzere Lücken, auch die normale Aus-Phase eines Blinkzyklus, bleiben
+ohne `missing`. Blinker melden `hud/<id>/blink`, wenn sie aufhören oder
+lange genug fehlen, dass das Fenster voll wird — einschließlich langsamer
+Blinker, deren kalibrierte Umschaltfrequenz unter `blink_floor` liegt
+(etwa 1 Hz).
+
 ### 6.3 Unterdrückung sekundärer Effekte
 
-Ist konfiguriert, dass eine primäre Anomalie verwandte sekundäre Signale
-unterdrückt, werden diese für die Überlappung **nicht** als eigene
-Ereignisse gespeichert (Beispiel: Flackern überlappt Rauschen → Flackern
-bleibt, Rauschen entfällt für dieses Fenster).
+Verwandte sekundäre Signale werden für die Überlappung **nicht** als eigene
+Ereignisse gespeichert. `temporal/flicker` unterdrückt jeden anderen Kanal.
+HUD-Elementereignisse werden während des Flackerns nicht gezählt, weil
+Sichtbarkeit und Blinken bei flackerndem Bild nicht messbar sind.
+`temporal/contrast` unterdrückt `hud/*` bei einem globalen
+Helligkeitseinbruch aus demselben Grund. Rauschen unterdrückt HUD-Text
+nicht. Die Größe eines Elements unterdrückt den Text desselben Elements.
+Einen Positions-Unterdrücker gibt es nicht.
 
 ### 6.4 Korrelation und Nachweis
 

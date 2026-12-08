@@ -47,8 +47,8 @@ def completed_session(synthetic_video, tmp_path_factory):
                 "suppresses": {
                     "temporal/flicker": ["*"],
                     "temporal/noise": ["temporal/contrast"],
-                    "hud/#/size": ["hud/#/text", "hud/#/position"],
-                    "hud/#/position": ["hud/#/text"],
+                    "temporal/contrast": ["hud/*"],
+                    "hud/#/size": ["hud/#/text"],
                 }
             },
         }

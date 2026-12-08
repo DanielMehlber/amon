@@ -49,7 +49,7 @@ detectors:
     config:
       # segmentation:
       #   bright_threshold: 220              # gray level separating HUD from scene
-      #   search_margin_rel: 0.016667        # fraction of frame width (20 px @ 1200)
+      #   search_margin_rel: 0.016667        # identity tolerance (fraction of frame width, 20 px @ 1200), not a position alarm
       #   merge_kernel_rel: 0.03                # dilation joining glyphs (~36 px @ 1200)
       #   min_element_area_rel_sq: 0.000010417  # 15 px² @ 1200
       #   visible_fraction: 0.25             # bright-pixel fraction counting as visible
@@ -66,7 +66,6 @@ detectors:
       # thresholds:
       #   sigma_k: 8.0
       #   text_floor: 0.3                    # min normalised text distance
-      #   position_floor_rel: 0.005          # 6 px @ 1200
       #   size_floor: 0.25                   # min relative area change
       #   blink_floor: 2.0                   # min toggle-rate deviation (1/s)
       #   new_floor: 0.5                     # intensity when unexpected text is present
@@ -75,9 +74,9 @@ detectors:
       #   new_track_ttl_seconds: 1.0         # forget unseen /new tracks after this
       tolerance:
         text: 1.0
-        position: 1.2
         size: 1.2
         blink: 1.0
+        missing: 1.0
         new: 1.0
   - class: amon.detectors.spatial.SpatialDetector
     config:
@@ -110,8 +109,8 @@ aggregation:
   suppresses:
     temporal/flicker: ["*"]
     temporal/noise: ["temporal/contrast"]
-    hud/#/size: ["hud/#/text", "hud/#/position"]
-    hud/#/position: ["hud/#/text"]
+    temporal/contrast: ["hud/*"]
+    hud/#/size: ["hud/#/text"]
 
 media:
   max_clip_seconds: 6.0

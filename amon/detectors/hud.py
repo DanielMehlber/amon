@@ -1,4 +1,4 @@
-"""HUD anomaly detector: text, position, size, blink and unexpected overlays.
+"""HUD anomaly detector: text, size, blink, disappearance and new overlays.
 
 HUD overlays are assumed to be bright graphics (text, icons) rendered on
 top of the scene - the near-universal convention for status HUDs. During
@@ -16,19 +16,28 @@ calibration the detector:
    toggle rate (visibility changes per second).
 
 In detection mode each element is looked up in a search window around its
-calibrated box and four intensities are emitted per element ``<id>``:
+calibrated box. That window (``search_margin_rel`` × frame width) is the
+identity tolerance: a label whose centre stays inside it is the same
+element. A centre outside it is not a shift. The calibrated element is
+absent, and a bright blob elsewhere is a new overlay. Intensities:
 
 - ``hud/<id>/text``: normalised Levenshtein distance between the current
   and calibrated text (0 = identical, 1 = completely different);
-- ``hud/<id>/position``: centroid distance to baseline in pixels;
-- ``hud/<id>/size``: relative bounding-box area change ``|area/base - 1|``;
+- ``hud/<id>/size``: relative bounding-box area change ``|area/base - 1|``.
+  When the same element's text is already above its threshold, size is
+  forced to 0 so a reflow that follows a text edit is not a second anomaly;
 - ``hud/<id>/blink``: absolute deviation of the toggle rate (toggles per
   second, measured over a sliding window) from the calibrated rate.  This
-  covers frequency changes as well as blink start/stop.
+  covers frequency changes as well as blink start/stop, including a blinker
+  that stays absent. A full stop still clears the threshold when the
+  calibrated rate itself is below ``blink_floor``;
+- ``hud/<id>/missing``: 1 once a steadily visible element (not a blinker)
+  has been absent for the whole blink window, otherwise 0.
 
-Additionally each unexpected overlay gets a channel ``hud/<slug>/new``
-named from the **first** OCR reading; continuity across frames is by
-centroid so later text/size changes do not open a second event.
+There is no position channel. Additionally each unexpected overlay gets a
+channel ``hud/<slug>/new`` named from the **first** OCR reading; continuity
+across frames is by centroid so later text/size changes do not open a
+second event.
 """
 
 from __future__ import annotations
@@ -50,6 +59,14 @@ from amon.util.textocr import DEFAULT_MIN_MATCH_SCORE, levenshtein_norm, read_hu
 # fractions of the processed frame width (or width² for areas).
 _W = float(REFERENCE_WIDTH_PX)
 _W2 = _W * _W
+
+#: Steadily visible labels (not blinkers) arm the missing channel.
+_MISSING_MIN_ON_RATIO = 0.9
+_MISSING_MAX_TOGGLE_RATE = 0.5
+#: Blinkers at or above this calibrated toggle rate must report a full stop
+#: even when that rate sits under ``blink_floor``.
+_BLINK_STOP_MIN_RATE = 1.0
+_BLINK_STOP_THRESHOLD_FRACTION = 0.75
 
 
 def _is_new_anomaly(anomaly_id: str) -> bool:
@@ -76,6 +93,7 @@ class CalibratedHudElement:
     on_ratio: float
     visibility: deque = field(default_factory=deque)  # (t, visible) sliding window
     last_box: Optional[Box] = None
+    absent_since: Optional[float] = None  # timestamp the current absence began
 
 
 @dataclass
@@ -90,7 +108,7 @@ class _RuntimeNewTrack:
 
 
 class HudDetector(Detector):
-    """Detects text, position, size, blink and unexpected HUD overlays."""
+    """Detects text, size, blink, disappearance and unexpected HUD overlays."""
 
     name = "hud"
 
@@ -100,6 +118,9 @@ class HudDetector(Detector):
             "segmentation": {
                 "bright_threshold": 220,  # gray level separating HUD from scene
                 # Fractions of processed frame width (tuned as px @ 1200 → /1200).
+                # Identity tolerance: a centroid still inside this margin of the
+                # calibrated box is the same element. Beyond it the element is
+                # absent and a blob elsewhere is a new overlay, not a shift.
                 "search_margin_rel": 20 / _W,  # was 20 px
                 "merge_kernel_rel": 0.03,  # dilation joining glyphs (~36 px @ 1200)
                 "min_element_area_rel_sq": 15 / _W2,  # was 15 px²
@@ -126,9 +147,9 @@ class HudDetector(Detector):
             "thresholds": {
                 "sigma_k": 8.0,
                 "text_floor": 0.3,  # min normalised text distance
-                "position_floor_rel": 6.0 / _W,  # was 6 px
                 "size_floor": 0.25,  # min relative area change
                 "blink_floor": 2.0,  # min toggle-rate deviation (1/s)
+                "missing_floor": 0.5,  # intensity once a static element stayed absent
                 "new_floor": 0.5,  # intensity when unexpected text is present
             },
             "new_overlays": {
@@ -140,9 +161,9 @@ class HudDetector(Detector):
             # Per-anomaly threshold multipliers (float also accepted).
             "tolerance": {
                 "text": 1.0,
-                "position": 1.0,
                 "size": 1.0,
                 "blink": 1.0,
+                "missing": 1.0,
                 "new": 1.0,
             },
         }
@@ -295,7 +316,6 @@ class HudDetector(Detector):
         self, element: CalibratedHudElement, masks: List[np.ndarray]
     ) -> Dict[str, float]:
         """Derive per-anomaly thresholds from calibration measurement jitter."""
-        pos_changes: List[float] = []
         size_changes: List[float] = []
         text_distances: List[float] = []
         toggle_rate_changes: List[float] = []
@@ -311,8 +331,7 @@ class HudDetector(Detector):
                 mask, self._grays[i], element
             )
             if state_change is not None:
-                pos_change, size_change, text_dist = state_change
-                pos_changes.append(pos_change)
+                size_change, text_dist = state_change
                 size_changes.append(size_change)
                 text_distances.append(text_dist)
 
@@ -332,23 +351,43 @@ class HudDetector(Detector):
                 toggle_rate_change = abs(toggle_rate - element.toggle_rate)
                 toggle_rate_changes.append(toggle_rate_change)
 
-        sigma_k, eid = float(self.config["sigma_k"]), element.element_id
+        eid = element.element_id
         return {
             f"hud/{eid}/text": robust_threshold(
-                text_distances, sigma_k, self.config["text_floor"]
-            ),
-            f"hud/{eid}/position": robust_threshold(
-                pos_changes,
-                sigma_k,
-                self._length_pxf("position_floor_rel"),
+                text_distances, float(self.config["sigma_k"]), self.config["text_floor"]
             ),
             f"hud/{eid}/size": robust_threshold(
-                size_changes, sigma_k, self.config["size_floor"]
+                size_changes,
+                float(self.config["sigma_k"]),
+                self.config["size_floor"],
             ),
-            f"hud/{eid}/blink": robust_threshold(
-                toggle_rate_changes, sigma_k, self.config["blink_floor"]
-            ),
+            f"hud/{eid}/blink": self._blink_threshold(element, toggle_rate_changes),
+            f"hud/{eid}/missing": float(self.config["missing_floor"]),
         }
+
+    def _tracks_absence(self, element: CalibratedHudElement) -> bool:
+        """True for labels that were reliably visible, so a long gap is missing."""
+        return (
+            element.on_ratio >= _MISSING_MIN_ON_RATIO
+            and element.toggle_rate <= _MISSING_MAX_TOGGLE_RATE
+        )
+
+    def _blink_threshold(
+        self, element: CalibratedHudElement, changes: List[float]
+    ) -> float:
+        """Blink threshold. A full stop still exceeds it for a real blinker.
+
+        ``blink_floor`` rejects small rate wobble. A blinker whose calibrated
+        rate is itself below that floor (about 1 Hz) would otherwise never
+        report always-on, always-off, or disappearance. Cap the threshold at
+        75 % of that rate so a collapse to zero still fires.
+        """
+        base = robust_threshold(
+            changes, float(self.config["sigma_k"]), float(self.config["blink_floor"])
+        )
+        if element.toggle_rate >= _BLINK_STOP_MIN_RATE:
+            return min(base, element.toggle_rate * _BLINK_STOP_THRESHOLD_FRACTION)
+        return base
 
     # --- detection ------------------------------------------------------------
     def _detect(self, frame: Frame) -> Dict[str, float]:
@@ -362,12 +401,15 @@ class HudDetector(Detector):
             measured = self._measure_hud_element_changes(
                 mask, gray, element, record_box=True
             )
-            pos_change, size_change, text_dist = (
-                measured if measured is not None else (0.0, 0.0, 0.0)
-            )
+            visible = measured is not None
+            size_change, text_dist = measured if visible else (0.0, 0.0)
+            if visible:
+                element.absent_since = None
+            elif element.absent_since is None:
+                element.absent_since = frame.timestamp
 
             visibility = element.visibility
-            visibility.append((frame.timestamp, measured is not None))
+            visibility.append((frame.timestamp, visible))
             while visibility and frame.timestamp - visibility[0][0] > window:
                 visibility.popleft()
 
@@ -382,10 +424,25 @@ class HudDetector(Detector):
                     self._get_toggle_rate(visibility) - element.toggle_rate
                 )
 
-            out[f"hud/{eid}/text"] = text_dist
-            out[f"hud/{eid}/position"] = pos_change
+            missing = 0.0
+            if (
+                self._tracks_absence(element)
+                and element.absent_since is not None
+                and frame.timestamp - element.absent_since >= window
+            ):
+                missing = 1.0
+
+            # Text edit often reflows the box. While text is already anomalous,
+            # do not also raise size for that same element.
+            text_aid = f"hud/{eid}/text"
+            text_threshold = float(self._thresholds.get(text_aid, float("inf")))
+            if text_dist >= text_threshold:
+                size_change = 0.0
+
+            out[text_aid] = text_dist
             out[f"hud/{eid}/size"] = size_change
             out[f"hud/{eid}/blink"] = blink_change
+            out[f"hud/{eid}/missing"] = missing
 
         out.update(self._measure_new_text(mask, gray, frame.timestamp))
         return out
@@ -532,17 +589,19 @@ class HudDetector(Detector):
         gray: np.ndarray,
         element: CalibratedHudElement,
         record_box: bool = False,
-    ) -> Optional[Tuple[float, float, float]]:
+    ) -> Optional[Tuple[float, float]]:
         """
-        Locate the element near its calibrated box and measure the deviation
-        from the calibrated state.
+        Locate the element inside its identity margin and measure text and size.
 
-        Returns ``(position, size, text)`` intensities, or ``None`` when the
-        element is not visible (e.g. mid-blink).
+        The search margin is the tolerance around the calibrated box. A centre
+        inside it belongs to this element. A centre outside it is absent here
+        (missing or blink), not a position shift.
+
+        Returns ``(size, text)`` intensities, or ``None`` when the element is
+        not visible (e.g. mid-blink or gone).
         """
 
-        # Dilate the search margin around the calibrated box to compensate for the
-        # element's size and position jitter.
+        # Search within the identity margin of the calibrated box.
         margin = self._length_px("search_margin_rel")
         x, y, w, h = element.box
         x0, y0 = max(0, x - margin), max(0, y - margin)
@@ -563,13 +622,15 @@ class HudDetector(Detector):
         if record_box:
             element.last_box = (bx0, by0, bw, bh)
 
-        # Determine position and size of text
+        # Centre outside the identity margin is a different overlay, not this element.
         centroid = (x0 + float(xs.mean()), y0 + float(ys.mean()))
-        pos_error = float(
-            np.hypot(
-                centroid[0] - element.centroid[0], centroid[1] - element.centroid[1]
-            )
-        )
+        identity = float(self._length_px("search_margin_rel"))
+        if (
+            np.hypot(centroid[0] - element.centroid[0], centroid[1] - element.centroid[1])
+            > identity
+        ):
+            return None
+
         size_error = abs(bw * bh / element.area - 1.0)
 
         # Read the text from the bounding box and calculate the Levenshtein distance
@@ -577,7 +638,7 @@ class HudDetector(Detector):
         text = self._read_element_text(self._ocr_crop(gray, (bx0, by0, bw, bh)))
         levenshtein_distance = levenshtein_norm(text, element.text)
 
-        return pos_error, size_error, levenshtein_distance
+        return size_error, levenshtein_distance
 
     def _ocr_crop(self, gray: np.ndarray, box: Box) -> np.ndarray:
         """Crop ``box`` from ``gray`` with ``glyph_crop_pad_rel`` margin.

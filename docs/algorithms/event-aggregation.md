@@ -19,15 +19,17 @@ Events shorter than a minimum duration are discarded as glitches.
 
 ## Why suppression is needed
 
-One root problem often lights up several detectors:
+Some disturbances make other metrics unmeasurable. A HUD resize also moves
+the text metric of that same element:
 
-| Root cause | Side effects |
+| Root cause | What stays uncounted |
 |---|---|
-| Flicker | HUD blink metrics wobble, noise metric rises |
-| Noise burst | Contrast metric may twitch |
-| HUD resize | Text and position metrics also move |
+| Flicker | Every other channel (`temporal/flicker`). HUD element events are not counted, because visibility and blink cannot be measured while the picture is flickering. |
+| Contrast | HUD channels (`temporal/contrast` suppresses `hud/*`). During a global brightness crush, HUD element events are not counted, for the same reason. |
+| Noise burst | The contrast metric may twitch. Noise does not suppress HUD text. |
+| HUD resize | Text on that same element (`hud/#/size` → `hud/#/text`). There is no position suppressor. |
 
-Without rules, operators see duplicate alarms for the same underlying fault.
+Without these rules, operators see duplicate alarms for the same underlying fault.
 
 ## Exclusion hierarchy
 
@@ -42,8 +44,8 @@ Patterns look like paths: `temporal/flicker`, `hud/*/text`, `hud/#/size`.
 | `#` | One path segment (`[^/]+`) | Same-scope — `hud/#/size` → `hud/#/text` only for that element |
 
 So when two HUD elements change in parallel, size on `cam01` does **not**
-hide text on `temp22`. Use `hud/*` when a global anomaly (noise, flicker)
-should mute every HUD channel.
+hide text on `temp22`. `temporal/flicker` suppresses every other channel.
+`temporal/contrast` suppresses `hud/*`. Noise does not suppress HUD text.
 
 ## Suppression linger
 
@@ -55,6 +57,6 @@ anomalies.
 
 ## Result
 
-Operators get a concise timeline: one flicker event instead of flicker +
-noise + three HUD false positives. The hierarchy is configurable per
-deployment without changing detector code.
+Operators get a concise timeline: one flicker event, with every other
+channel left uncounted while the picture is flickering, including HUD.
+The hierarchy is configurable per deployment without changing detector code.

@@ -40,13 +40,19 @@ def peak_intensities(detector, scene, t0, t1, warmup=0.3):
     """Max intensity per anomaly over a time range (detection mode).
 
     A short warmup precedes the measured range so that stateful metrics
-    (previous frame, sliding windows) are not polluted by the time jump
-    between test windows.
+    (previous frame, sliding windows) settle. The first frame only seeds
+    previous-frame state — after a timestamp jump it would otherwise look
+    like a huge noise/flicker spike.
     """
-    for frame in make_frames(scene, t0 - warmup, t0):
-        detector.process(frame)
+    frames = list(make_frames(scene, t0 - warmup, t1))
+    if not frames:
+        return {}
+    detector.process(frames[0])
     peaks = {}
-    for frame in make_frames(scene, t0, t1):
-        for aid, value in detector.process(frame).items():
+    for frame in frames[1:]:
+        intensities = detector.process(frame)
+        if frame.timestamp < t0:
+            continue
+        for aid, value in intensities.items():
             peaks[aid] = max(peaks.get(aid, 0.0), value)
     return peaks

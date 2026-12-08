@@ -21,6 +21,8 @@ class TestDetectorRelativeDefaults:
         detector = SpatialDetector()
         detector._frame_width = REFERENCE_WIDTH_PX
         assert detector._length_px("exclusion_dilate_rel") == 21
+        assert detector._length_px("edge_margin_rel") == 24
+        assert detector._length_px("hud_box_pad_rel") == 6
         assert detector._length_px("corner_min_distance_rel") == 7
         assert detector._length_pxf("fb_max_error_rel") == 1.5
         assert detector._length_pxf("floor_rel") == 2.5

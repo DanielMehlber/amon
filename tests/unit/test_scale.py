@@ -31,5 +31,4 @@ class TestDetectorRelativeDefaults:
         assert detector._length_px("merge_kernel_rel") == 9
         assert detector._length_px("search_margin_rel") == 5
         assert detector._length_px("glyph_crop_pad_rel") == 2
-        assert detector._length_pxf("position_floor_rel") == 1.5
         assert detector._length_pxf("new_match_distance_rel") == 7.5

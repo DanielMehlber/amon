@@ -7,8 +7,8 @@ RULES = SuppressionRules(
     {
         "temporal/flicker": ["*"],
         "temporal/noise": ["temporal/contrast", "hud/*"],
-        "hud/#/size": ["hud/#/text", "hud/#/position"],
-        "hud/#/position": ["hud/#/text"],
+        "temporal/contrast": ["hud/*"],
+        "hud/#/size": ["hud/#/text"],
     }
 )
 

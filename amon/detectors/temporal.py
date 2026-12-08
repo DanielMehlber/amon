@@ -11,7 +11,11 @@ Algorithms (all on the grayscale frame):
 - **Flicker** (``temporal/flicker``): the mean absolute change of the
   global brightness over a short sliding window.  Uniform brightness
   oscillation moves the global mean strongly; noise and local changes do
-  not.
+  not.  This covers slight pulses (HUD still visible), full-screen black
+  cutouts over a still-visible picture, background-only cutouts, and
+  denser black stream dropouts. While flicker is active the aggregator
+  should suppress every other anomaly (``temporal/flicker: ["*"]``) —
+  side-effects on HUD/spatial are not reported separately.
 - **Contrast** (``temporal/contrast``): the relative deviation of the
   frame's intensity standard deviation from the baseline learned during
   calibration, ``|std / baseline_std - 1|``.
@@ -62,6 +66,7 @@ class TemporalDetector(Detector):
     def __init__(self, config: dict = None):
         super().__init__(config)
         self._prev_gray: Optional[np.ndarray] = None
+        self._prev_mean: Optional[float] = None
         self._means: deque = deque()  # (timestamp, global mean)
         self._samples: Dict[str, list] = {NOISE: [], FLICKER: []}
         self._std_samples: list = []
@@ -70,6 +75,7 @@ class TemporalDetector(Detector):
     # --- shared metric computation ----------------------------------------
     def _metrics(self, frame: Frame) -> Dict[str, float]:
         gray = cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        mean = float(gray.mean())
 
         noise = 0.0
         if self._prev_gray is not None:
@@ -78,12 +84,25 @@ class TemporalDetector(Detector):
             noise = 1.4826 * float(np.median(np.abs(residual)))
         self._prev_gray = gray
 
+        # Instantaneous jump catches the first bright/dark frame so suppress
+        # can block side-effects immediately; the window average covers rhythm.
+        instant = (
+            abs(mean - self._prev_mean) if self._prev_mean is not None else 0.0
+        )
+        self._prev_mean = mean
+
         window = float(self.config["window_seconds"])
-        self._means.append((frame.timestamp, float(gray.mean())))
+        self._means.append((frame.timestamp, mean))
         while self._means and frame.timestamp - self._means[0][0] > window:
             self._means.popleft()
         means = [m for _, m in self._means]
-        flicker = float(np.mean(np.abs(np.diff(means)))) if len(means) >= 2 else 0.0
+        diffs = np.abs(np.diff(means)) if len(means) >= 2 else np.asarray([])
+        windowed = float(np.mean(diffs)) if len(diffs) else 0.0
+        # Keep the largest jump still inside the window so a square-wave
+        # plateau between edges cannot briefly drop below threshold and let
+        # spatial/HUD side-effects open.
+        peak_jump = float(np.max(diffs)) if len(diffs) else 0.0
+        flicker = max(windowed, instant, peak_jump)
 
         return {NOISE: noise, FLICKER: flicker, "std": float(gray.std())}
 

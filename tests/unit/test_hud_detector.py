@@ -27,13 +27,14 @@ class TestHudDetector:
         assert blink_rates[-1] == pytest.approx(4.0, abs=0.8)  # 2 Hz REC blinker
 
     def test_anomaly_ids_cover_all_aspects(self, hud_detector):
-        """Asserts that every calibrated element has text/position/size/blink thresholds and no static /new IDs."""
+        """Asserts that every calibrated element has text/size/blink/missing thresholds and no static /new IDs."""
         thresholds = hud_detector.thresholds()
-        # Calibrated elements expose text/position/size/blink; new overlays are
+        # Calibrated elements expose text/size/blink/missing; new overlays are
         # registered dynamically when they appear (no static hud/new threshold).
         for element_id in hud_detector._elements:
-            for aspect in ("text", "position", "size", "blink"):
+            for aspect in ("text", "size", "blink", "missing"):
                 assert f"hud/{element_id}/{aspect}" in thresholds
+            assert f"hud/{element_id}/position" not in thresholds
         assert not any(aid.endswith("/new") for aid in thresholds)
 
     def test_clean_footage_stays_below_thresholds(self, scene):
@@ -63,25 +64,40 @@ class TestHudDetector:
         )
 
     def test_text_change_detected(self, scene):
-        """Asserts that a scheduled HUD text change exceeds the text threshold without tripping position."""
-        detector = self._fresh(scene, 34.0)
-        label = self._label_id(detector)
-        peaks = peak_intensities(detector, scene, 37.5, 39.5)
-        assert peaks[f"hud/{label}/text"] > detector.thresholds()[f"hud/{label}/text"]
-        assert (
-            peaks[f"hud/{label}/position"]
-            < detector.thresholds()[f"hud/{label}/position"]
-        )
+        """Asserts that a scheduled HUD text change exceeds the text threshold."""
+        from amon.synthetic import SCHEDULE
 
-    def test_position_change_detected(self, scene):
-        """Asserts that a scheduled HUD move exceeds the position threshold."""
-        detector = self._fresh(scene, 55.0)
+        start, end = next((s, e) for k, s, e in SCHEDULE if k == "hud_text")
+        detector = self._fresh(scene, start - 5.0)
         label = self._label_id(detector)
-        peaks = peak_intensities(detector, scene, 58.5, 60.5)
-        assert (
-            peaks[f"hud/{label}/position"]
-            > detector.thresholds()[f"hud/{label}/position"]
-        )
+        peaks = peak_intensities(detector, scene, start, end)
+        assert peaks[f"hud/{label}/text"] > detector.thresholds()[f"hud/{label}/text"]
+
+    def test_small_move_is_same_element(self, scene):
+        """A CAM01 move of about 3 px stays inside the search margin and raises no text, size, blink, missing, or /new channel."""
+        detector = self._fresh(scene, 10.0)
+        label = self._label_id(detector)
+        original = scene._hud_org
+
+        def shifted(spec, active):
+            org = original(spec, active)
+            if spec.key == "cam":
+                return org[0] + 3, org[1]
+            return org
+
+        scene._hud_org = shifted
+        try:
+            peaks = peak_intensities(detector, scene, 12.5, 14.5)
+        finally:
+            scene._hud_org = original
+
+        thresholds = detector.thresholds()
+        for aspect in ("text", "size", "blink", "missing"):
+            aid = f"hud/{label}/{aspect}"
+            assert peaks.get(aid, 0.0) < thresholds[aid], aid
+        for aid, peak in peaks.items():
+            if aid.endswith("/new"):
+                assert peak < thresholds[aid], aid
 
     def test_size_change_detected(self, scene):
         """Asserts that a scheduled HUD resize exceeds the size threshold."""
@@ -106,13 +122,13 @@ class TestHudDetector:
         """Appear → rewrite glyphs in place → still one frozen /new channel."""
         from amon.synthetic import MUTATE_FLIP_AT
 
-        detector = self._fresh(scene, 89.0)
+        detector = self._fresh(scene, MUTATE_FLIP_AT - 4.0)
         seen_ids = set()
-        for frame in make_frames(scene, 91.0, 96.0):
+        for frame in make_frames(scene, MUTATE_FLIP_AT - 2.5, MUTATE_FLIP_AT + 2.5):
             intensities = detector.process(frame)
             new_aids = [aid for aid in intensities if aid.endswith("/new")]
             seen_ids.update(new_aids)
-            if 91.2 <= frame.timestamp < MUTATE_FLIP_AT:
+            if MUTATE_FLIP_AT - 2.3 <= frame.timestamp < MUTATE_FLIP_AT:
                 assert "hud/alert/new" in intensities
             if frame.timestamp >= MUTATE_FLIP_AT + 0.2:
                 # Still the spawn ID — not hud/1000/new.
@@ -205,9 +221,12 @@ class TestHudDetector:
 
     def test_blink_frequency_change_detected(self, scene):
         """Asserts that a scheduled blink-rate change exceeds the blink threshold."""
-        detector = self._fresh(scene, 41.0)
+        from amon.synthetic import SCHEDULE
+
+        start, end = next((s, e) for k, s, e in SCHEDULE if k == "hud_blink_freq")
+        detector = self._fresh(scene, start - 5.0)
         blinker = self._blinker_id(detector)
-        peaks = peak_intensities(detector, scene, 44.0, 47.0)
+        peaks = peak_intensities(detector, scene, start, end)
         assert (
             peaks[f"hud/{blinker}/blink"]
             > detector.thresholds()[f"hud/{blinker}/blink"]
@@ -215,9 +234,12 @@ class TestHudDetector:
 
     def test_blink_stop_detected(self, scene):
         """Asserts that a scheduled blink stop exceeds the blink threshold."""
-        detector = self._fresh(scene, 48.0)
+        from amon.synthetic import SCHEDULE
+
+        start, end = next((s, e) for k, s, e in SCHEDULE if k == "hud_blink_stop")
+        detector = self._fresh(scene, start - 5.0)
         blinker = self._blinker_id(detector)
-        peaks = peak_intensities(detector, scene, 51.0, 54.0)
+        peaks = peak_intensities(detector, scene, start, end)
         assert (
             peaks[f"hud/{blinker}/blink"]
             > detector.thresholds()[f"hud/{blinker}/blink"]
