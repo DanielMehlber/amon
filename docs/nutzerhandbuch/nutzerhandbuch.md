@@ -247,9 +247,7 @@ Oben wählen Sie die gewünschte Sitzung. Darunter stehen die Registerkarten
 In der Abbildung:
 
 1. Register **Calibration** und **Export** (markiert)
-2. Knopf **Export events as CSV** (markiert)
-3. Aufklappbare Ereigniszeilen (erste Zeile markiert)
-4. Filter: Suche, Anomalietyp, Mindestdauer, Sortierung
+2. Aufklappbare Ereigniszeilen (erste Zeile markiert)
 
 ### Detailansicht eines Ereignisses
 
@@ -261,8 +259,8 @@ der Intensitätsverlauf:
 In der Abbildung:
 
 1. GIF-Ausschnitt um das Ereignis
-2. Kennzahlen: Detektor, Start/Ende (relativ nach Kalibrierung und absolut), Dauer, Peak, Schwellwert
-3. Intensitätsplot über die Sitzungszeit
+2. Kennzahlen: Detektor, Start/Ende (relativ nach Kalibrierung und absolut), Dauer, Peak, Baseline, Threshold
+3. Intensitätsplot über die Sitzungszeit, mit Start- und Endmarken und der Legende intensity, suppressed by other anomalies, calibrated baseline, threshold (baseline+tolerance)
 
 Zum Intensitätsplot. Die Legende heißt so wie in der Oberfläche:
 
