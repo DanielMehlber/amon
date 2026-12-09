@@ -15,6 +15,5 @@ build/
 requirements.txt
 requirements-runtime.txt
 
-# Generated printable handbook (rebuild with export_html.py).
-docs/nutzerhandbuch/nutzerhandbuch.html
+# Local printouts of the handbook. The HTML itself is tracked.
 *.pdf

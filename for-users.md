@@ -46,24 +46,150 @@ amon.bat synth test-video.avi
 amon.bat monitor test.yaml
 ```
 
-## Quick start
+## Step by step
 
-Generate the synthetic demo video and monitor it:
+Commands below assume the virtualenv is active and the current directory is
+the project. On the portable bundle, use `amon.bat` instead of
+`python -m amon`.
+
+### 1. Synthetic demo, then the report
+
+This is the shortest path that produces a session you can open.
+
+1. Generate the demo clip. It writes `test-video.avi` in the current
+   directory, with a known schedule of noise, flicker, contrast, HUD and
+   spatial anomalies.
+
+   ```bash
+   python -m amon synth test-video.avi
+   ```
+
+2. Monitor that file. `test.yaml` already points at `test-video.avi`.
+   The first 10 seconds are calibration (the scene should look normal).
+   Monitoring then runs until the file ends. With `realtime: false` the
+   file is processed as fast as the machine allows, so a short clip
+   finishes in seconds rather than playing out in real time.
+
+   ```bash
+   python -m amon monitor test.yaml
+   ```
+
+   The terminal prints the session name when the run finishes. Events and
+   clips are stored under `data/`.
+
+3. Open the report. The browser opens on the port in `test.yaml`
+   (`report.port`, 5006). The newest session is selected. Expand a row to
+   see the evidence clip, the facts (detector, start, end, duration, peak,
+   baseline, threshold) and the intensity plot. How to read that plot is
+   in [Reading the intensity plot](#reading-the-intensity-plot).
+
+   ```bash
+   python -m amon report test.yaml
+   ```
+
+   Leave the report running if you want to export from the Export tab.
+   Stop it with `Ctrl-C` in that terminal.
+
+### 2. Monitor a video file of your own
+
+1. Put the recording somewhere readable, for example next to the config.
+2. In `test.yaml` (or a copy of it), set `video_source.config.path` to
+   that file. Keep `video_source.class` as the file source.
+3. Set `calibration.duration_seconds` to a stretch at the start of the
+   file where the picture is the normal scene. Detection uses what it
+   learns there.
+4. Leave `video_source.config.realtime` as `false` to process the file as
+   fast as possible. Set it to `true` when you want the file paced like a
+   live stream; if the machine falls behind, frames are skipped and a
+   warning can be logged.
+5. Run monitor, then the report:
+
+   ```bash
+   python -m amon monitor test.yaml
+   python -m amon report test.yaml
+   ```
+
+### 3. Tune settings against a live preview
+
+Use this when the overlays are faint, the background is busy, or the
+frame needs a different scale or brightness before you trust a long
+session. Sensitivity (`tolerance`) is not on this screen; that stays in
+the YAML.
+
+1. For a calm file preview, generate a clip with no scheduled anomalies
+   and open the tuning config (port 5007 unless you pass `--port`):
+
+   ```bash
+   python -m amon synth test-video-clean.avi --clean
+   python -m amon tune tune.yaml
+   ```
+
+   `tune.yaml` points at that clean clip. You can pass `test.yaml` or
+   `stream.yaml` instead when you want the preview on that source.
+
+2. The left column is the settings, grouped by what they change. The
+   right side is the live picture annotated the same way as the
+   calibration review: blue boxes with the text or symbol that was read
+   and the blink rate, green dots for tracked background points. Moving a
+   slider recalibrates; the picture updates after about a second. The
+   question mark beside a slider names the YAML key it writes. Length
+   sliders are a percent of the processed frame width, and the caption
+   shows the pixel size on the current frame.
+
+3. **Save** asks whether to overwrite the file you opened or to write a
+   new one (`<name>-tuned.yaml` by default). A new file is the default
+   because rewriting drops comments. A selected live capture device is
+   written as `video_source`; if you did not choose one, an existing file
+   source is left as it is.
+
+4. Monitor with the saved file:
+
+   ```bash
+   python -m amon monitor tune.yaml
+   ```
+
+   A capture device can only be opened by one process. Stop `tune` before
+   `monitor` on the same device, and the other way around.
+
+### 4. Monitor a live capture
+
+1. In `stream.yaml`, set `video_source.config.device` to a portable index
+   (`0`, `1`, …) or, on Linux, a path such as `/dev/video0`.
+2. Point the camera at the normal scene, then start monitoring. Calibration
+   runs first; keep the scene normal until it finishes. The session then
+   stays open until you press `Ctrl-C` (sessions may run for days).
+
+   ```bash
+   python -m amon monitor stream.yaml
+   ```
+
+3. Open the report in another terminal while the session is still running,
+   or after you stop it. Ongoing events are marked until they end.
+
+   ```bash
+   python -m amon report stream.yaml
+   ```
+
+### 5. Export a report
+
+From the report's **Export** tab, choose **html** or **csv**. Or, from a
+terminal, pass the session name printed at the end of `monitor` (also the
+folder name under `data/media/`):
 
 ```bash
-python -m amon synth test-video.avi
-python -m amon monitor test.yaml
-python -m amon report test.yaml     # opens the browser UI
-python -m amon tune test.yaml       # adjust settings with a live preview
+python -m amon export test.yaml --session <session-id> --format html
+python -m amon export test.yaml --session <session-id> --format csv
 ```
 
-For live capture-card / USB adapter input use `stream.yaml` instead
-(adjust `device`):
+Files land in `data/exports/` unless you pass `--output`. The HTML file
+is one document: clips and plots are embedded, and it does not need the
+report server. Open it in a browser. To hand it to someone as a PDF, use
+the browser's print dialog (A4, background graphics on). Each event keeps
+its facts, clip and plot together; long metadata continues on the next
+page instead of being cut off.
 
-```bash
-python -m amon monitor stream.yaml
-python -m amon report stream.yaml
-```
+CSV is one row per anomaly, with times in seconds after calibration
+(`start_s` / `end_s`) and wall-clock times, for a spreadsheet.
 
 ## Configuration
 
@@ -259,27 +385,62 @@ machine on an isolated network (WebSocket origins are configured
 automatically).  You can:
 
 - pick any completed or still-running session,
-- browse events chronologically and filter by anomaly type or duration,
-- open an event to see its GIF, intensity plot with the calibrated
-  threshold line, and detector metadata,
+- browse events chronologically,
+- open an event to see its clip, the facts, the intensity plot described
+  below, and detector metadata,
 - review the calibration: an annotated GIF marks tracked feature points,
   HUD elements, their recognised text and blink frequencies; frame size and
-  FPS are shown under the calibration image,
+  FPS are shown under the calibration image.
+
+## Reading the intensity plot
+
+Expand an event. Beside the clip, the diagram shows the **measured value**
+around that event, in monitoring time (seconds after calibration). Vertical
+lines labelled `start` and `end` are the event. The legend uses these names:
+
+| Legend | What you are looking at |
+|---|---|
+| **intensity** | The measured value, drawn as a solid red line. Noise and flicker use the detector score. Contrast uses the frame's standard deviation. Size uses the overlay's area, blink its toggle rate, text the normalised edit distance. |
+| **calibrated baseline** | The value learned while the scene was normal, drawn dotted. |
+| **threshold (baseline+tolerance)** | The line the measurement has to cross. It sits on the same scale as the measurement. |
+| **suppressed by other anomalies** | A red dashed stretch of the same measurement. The score was already past the detection threshold, and another anomaly blocked this channel from opening or closing. |
+
+The threshold label says baseline+tolerance because that is the usual case:
+the measurement rises through a line above the baseline. Contrast, and
+sometimes blink or size, are a drop. For those, the line is drawn at
+**baseline minus tolerance**, on the side the measurement actually crossed,
+so you can see it go through the line and come back. The legend wording
+stays the same; the line is placed for that channel.
+
+A dashed stretch is suppression, not a late start. Flicker is the common
+cause. While flicker is active, and for a short linger after it ends, it
+blocks other channels (HUD text, spatial distortion, and others listed in
+`aggregation.suppresses`). Those samples stay on the diagram as
+**suppressed by other anomalies**. The start line is the first time this
+channel was across the threshold and no longer blocked. The end line is the
+last such time. A dashed stretch after the end is the same kind of block.
+Samples that have simply returned to the normal side of the threshold are
+cooldown; they stay on the solid line and do not extend the event.
+
+The collapsed row's peak is the detection score. On the expanded plot,
+contrast, blink and size show the measurement, so the curve can sit well
+above or below the detection score printed on the row.
 
 ## Exporting reports
 
-Either click **Export events as CSV** on the Anomalies tab, choose **csv** or
-**html** in the Export tab, or run:
+On the report's **Export** tab, choose **html** or **csv** and click
+**Export report**. Or run:
 
 ```bash
-python -m amon export test.yaml --session <session-id> --format csv
 python -m amon export test.yaml --session <session-id> --format html
+python -m amon export test.yaml --session <session-id> --format csv
 ```
 
-HTML archives embed media and work fully offline.  CSV files contain one
-row per anomaly with monitoring-relative timestamps (`start_s` / `end_s`:
-seconds after calibration) and absolute wall-clock times, suitable for
-spreadsheets and statistical analysis.  Exports are written to
-`<data_dir>/exports/`. Use `--output` to choose a different location. The
-export format defaults to `export.format` in the config; additional
-formats can be added by developers (see `for-dev.md`).
+The session id is the name printed when monitoring finishes, and the
+folder name under `data/media/`. HTML archives embed the clip and the
+intensity plot and work with no report server. Open the file in a browser
+and print to PDF (A4, background graphics on) when someone else needs a
+document they can read offline. CSV is one row per anomaly, with times in
+seconds after calibration (`start_s` / `end_s`) and wall-clock times.
+Exports go to `<data_dir>/exports/`. Use `--output` for another path. The
+format defaults to `export.format` in the config.
