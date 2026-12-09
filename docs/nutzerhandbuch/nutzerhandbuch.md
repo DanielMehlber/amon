@@ -264,11 +264,12 @@ In der Abbildung:
 2. Kennzahlen: Detektor, Start/Ende (relativ nach Kalibrierung und absolut), Dauer, Peak, Schwellwert
 3. Intensitätsplot über die Sitzungszeit
 
-Zum Intensitätsplot:
+Zum Intensitätsplot. Die Legende heißt so wie in der Oberfläche:
 
-- durchgezogene Kurve = gemessene Intensität
-- horizontale Linie = kalibrierter Schwellwert (inkl. Toleranz)
-- oberhalb der Linie = Ereignis aktiv; Peak und Dauer beziehen sich darauf
+- **intensity** (durchgezogen, rot) = Messwert. Kontrast ist die Standardabweichung des Bildes, Größe die Fläche, Blinken die Umschaltfrequenz, Text die normierte Editierdistanz. Die Kurve kann deshalb unter der Detektionsschwelle liegen.
+- **calibrated baseline** (gepunktet) = Wert aus der Kalibrierung, der Normalzustand.
+- **threshold (baseline+tolerance)** = Linie, die der Messwert überschreitet. Steigt der Wert, liegt sie bei Basislinie plus Toleranz. Bei einem Abfall (Kontrast, manchmal Blinken oder Größe) liegt sie bei Basislinie minus Toleranz, damit die Kreuzung sichtbar ist. Der Legendentext bleibt derselbe.
+- **suppressed by other anomalies** (rot gestrichelt) = der Messwert war schon jenseits der Schwelle, ein anderes Ereignis hat diesen Kanal aber blockiert. Häufig ist das Flicker inklusive einer kurzen Nachwirkzeit. Start und Ende sind die erste und die letzte nicht blockierte Kreuzung. Ein gestricheltes Stück davor oder danach ist diese Blockade, nicht die Abkühlzeit nach der Rückkehr auf die normale Seite der Linie.
 
 ### Register Calibration
 
