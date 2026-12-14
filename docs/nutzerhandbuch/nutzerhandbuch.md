@@ -225,8 +225,9 @@ Dauerbetrieb ist vorgesehen.
 
 Ereignisse und Metadaten liegen unter dem konfigurierten `data_dir`
 (SQLite-Datenbank); Beweis-GIFs unter `media` im Unterordner der Sitzung.
-Auf der Konsole erscheinen bei Stufe `INFO` Start, Kalibrierungsende und
-gemeldete Anomalien; detailliertere Spuren schreibt die Logdatei unter `logs`.
+Auf der Konsole erscheinen bei Stufe `INFO` Start, der Beginn der
+Kalibrierung mit ihrer Dauer, Kalibrierungsende und gemeldete Anomalien;
+detailliertere Spuren schreibt die Logdatei unter `logs`.
 
 ---
 

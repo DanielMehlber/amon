@@ -236,6 +236,11 @@ class Pipeline:
                             fps,
                             scale,
                         )
+                        if not calibrated and calibration_end > 0:
+                            log.info(
+                                "starting calibration for %.1f seconds",
+                                calibration_end,
+                            )
                     last_t = frame.timestamp
                     ring.append((frame.timestamp, frame.image))
 

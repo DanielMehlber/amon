@@ -264,7 +264,8 @@ Overrides: `python -m amon monitor test.yaml --log-level DEBUG` sets the
 **file** level (use `--console-log-level` for the terminal).
 
 At console `INFO` you only see session start/finish, the processed frame size
-and FPS (after preprocessing), calibration complete, and each detected anomaly
+and FPS (after preprocessing), a line that calibration is starting and how
+many seconds it takes, calibration complete, and each detected anomaly
 (`event <id>: start-end (duration, peak)`). File `DEBUG` traces aggregation:
 OPEN / CLOSE / DISCARD / SUPPRESSED (and why a crossing did not become a
 reported anomaly). Quiet frames are not logged.
@@ -365,9 +366,10 @@ python -m amon monitor test.yaml      # file demo
 python -m amon monitor stream.yaml    # live capture
 ```
 
-The session starts with the calibration phase (the video should show
-*normal* behaviour during this time), then switches to monitoring
-automatically. Monitoring runs until the video ends or you press
+The session starts with the calibration phase. Before that phase the
+console logs how many seconds it takes, so the quiet wait is expected.
+The video should show *normal* behaviour during this time, then
+monitoring starts automatically and runs until the video ends or you press
 `Ctrl-C`; sessions may run for days. Detected events are written to
 `<data_dir>/amon.sqlite` and their GIFs to `<data_dir>/media/<session>/`
 in the background while monitoring continues in real time.

@@ -192,7 +192,7 @@ hr { border: none; border-top: 1px solid #ddd; margin: 1.4rem 0; }
 <p>Mit der freigegebenen Konfiguration starten Sie die Sitzung:</p>
 <pre><code class="language-bat">amon monitor stream.yaml</code></pre>
 <p>Zuerst folgt die <strong>Kalibrierung</strong>. In dieser Phase soll die Szene normales Betriebsverhalten zeigen. Anschließend wechselt AMON selbstständig in die laufende Erkennung. Die Sitzung endet mit dem Stream bzw. mit <code>Ctrl-C</code>; Dauerbetrieb ist vorgesehen.</p>
-<p>Ereignisse und Metadaten liegen unter dem konfigurierten <code>data_dir</code> (SQLite-Datenbank); Beweis-GIFs unter <code>media</code> im Unterordner der Sitzung. Auf der Konsole erscheinen bei Stufe <code>INFO</code> Start, Kalibrierungsende und gemeldete Anomalien; detailliertere Spuren schreibt die Logdatei unter <code>logs</code>.</p>
+<p>Ereignisse und Metadaten liegen unter dem konfigurierten <code>data_dir</code> (SQLite-Datenbank); Beweis-GIFs unter <code>media</code> im Unterordner der Sitzung. Auf der Konsole erscheinen bei Stufe <code>INFO</code> Start, der Beginn der Kalibrierung mit ihrer Dauer, Kalibrierungsende und gemeldete Anomalien; detailliertere Spuren schreibt die Logdatei unter <code>logs</code>.</p>
 <hr/>
 <h2>6. Bericht</h2>
 <pre><code class="language-bat">amon report stream.yaml</code></pre>
