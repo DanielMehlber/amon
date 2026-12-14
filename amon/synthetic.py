@@ -57,6 +57,7 @@ SCHEDULE: List[Tuple[str, float, float]] = [
     ("hud_text", 43.0, 46.0),
     ("hud_blink_freq", 50.0, 53.0),
     ("hud_blink_stop", 57.0, 60.0),
+    ("hud_missing", 60.5, 64.5),
     ("hud_size", 65.0, 68.0),
     ("hud_new", 69.0, 71.0),
     ("spatial", 72.0, 75.0),
@@ -90,6 +91,7 @@ EXPECTED_EVENTS = {
     "hud_text": "hud/*/text",
     "hud_blink_freq": "hud/*/blink",
     "hud_blink_stop": "hud/*/blink",
+    "hud_missing": "hud/*/missing",
     "hud_size": "hud/*/size",
     "hud_new": "hud/*/new",
     "spatial": "spatial/distortion",
@@ -340,6 +342,8 @@ class SyntheticVideo:
         return spec.scale
 
     def _hud_visible(self, spec: HudSpec, t: float, active: Set[str]) -> bool:
+        if spec.key == "stat" and "hud_missing" in active:
+            return False
         if spec.blink_hz <= 0:
             return True
         if spec.key == "rec" and "hud_blink_stop" in active:

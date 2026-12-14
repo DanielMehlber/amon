@@ -7,19 +7,35 @@ import html
 import io
 import json
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
+from amon.ui.plots import (
+    LABEL_BASELINE,
+    LABEL_INTENSITY,
+    LABEL_SUPPRESSED,
+    LABEL_THRESHOLD,
+    _suppressed_polyline,
+    measurement_plot,
+    metadata_for_display,
+)
 from amon.util.timefmt import (
     format_offset_wall_time,
     format_wall_time,
     monitoring_offset,
-    shift_timeline,
 )
 
 ACCENT = (198, 40, 40)
 MUTED = (158, 158, 158)
+BASELINE = (66, 66, 66)
+MARKER = (97, 97, 97)
+INK = (33, 33, 33)
+
+# Wide enough that start/end labels stay readable when the plot is printed
+# beside the clip on an A4 page.
+_PLOT_W = 1100
+_PLOT_H = 520
 
 
 def _media_data_uri(path: str) -> Optional[str]:
@@ -31,57 +47,319 @@ def _media_data_uri(path: str) -> Optional[str]:
     return f"data:{mime};base64,{encoded}"
 
 
+def _font(size: int) -> ImageFont.ImageFont:
+    return ImageFont.load_default(size=size)
+
+
+def _text_width(font: ImageFont.ImageFont, text: str) -> int:
+    if hasattr(font, "getlength"):
+        return int(font.getlength(text))
+    box = font.getbbox(text)
+    return int(box[2] - box[0])
+
+
+def _dash_polyline(draw, points, color, width: int = 3, dash: int = 8, gap: int = 5) -> None:
+    """Draw a polyline as short dashes, skipping gaps between separate spans."""
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if x0 != x0 or y0 != y0 or x1 != x1 or y1 != y1:
+            continue
+        length = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+        if length < 1:
+            continue
+        step = dash + gap
+        dist = 0.0
+        while dist < length:
+            a = dist / length
+            b = min(dist + dash, length) / length
+            draw.line(
+                [
+                    (x0 + (x1 - x0) * a, y0 + (y1 - y0) * a),
+                    (x0 + (x1 - x0) * b, y0 + (y1 - y0) * b),
+                ],
+                fill=color,
+                width=width,
+            )
+            dist += step
+
+
+def _dash_hline(draw, y: int, x0: int, x1: int, color, dash: int, gap: int, width: int = 3) -> None:
+    x = x0
+    while x < x1:
+        draw.line([(x, y), (min(x + dash, x1), y)], fill=color, width=width)
+        x += dash + gap
+
+
+def _fmt_tick(value: float) -> str:
+    magnitude = abs(value)
+    if magnitude >= 100:
+        return f"{value:.0f}"
+    if magnitude >= 10:
+        return f"{value:.1f}"
+    return f"{value:.2f}"
+
+
 def _intensity_plot_png(event: dict, calibration_seconds: float = 0.0) -> bytes:
-    """Render the intensity timeline as a small PNG (no Bokeh dependency)."""
-    width, height = 520, 200
-    margin = 36
+    """Render the measured series, baseline, threshold, and start/end marks."""
+    width, height = _PLOT_W, _PLOT_H
+    margin_l, margin_r, margin_t, margin_b = 72, 28, 18, 56
     image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
+    font = _font(26)
+    small = _font(22)
+    levels = measurement_plot(event, calibration_seconds)
+    if levels is None:
+        draw.text((margin_l, height // 2), "measured series not recorded", fill=MUTED, font=font)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
 
-    timeline = event["timeline"] or [[event["start"], event["max_intensity"]]]
-    shifted = shift_timeline(timeline, calibration_seconds) or [
-        [
-            monitoring_offset(event["start"], calibration_seconds),
-            event["max_intensity"],
-        ]
-    ]
-    xs = [point[0] for point in shifted]
-    ys = [point[1] for point in shifted]
+    xs, ys = levels["xs"], levels["ys"]
+    baseline = levels["baseline"]
+    threshold = levels["threshold"]
     x_min, x_max = min(xs), max(xs)
     if x_max == x_min:
         x_max = x_min + 1.0
-    y_max = max(max(ys), event["threshold"]) * 1.15 or 1.0
+    y_lo = min(min(ys), baseline, threshold)
+    y_hi = max(max(ys), baseline, threshold)
+    span = y_hi - y_lo
+    if span == 0:
+        span = abs(y_hi) or 1.0
+    pad = span * 0.12
+    y_lo -= pad
+    y_hi += pad
+
+    plot_l, plot_r = margin_l, width - margin_r
+    plot_t, plot_b = margin_t, height - margin_b
 
     def px(x: float) -> int:
-        return int(margin + (x - x_min) / (x_max - x_min) * (width - 2 * margin))
+        return int(plot_l + (x - x_min) / (x_max - x_min) * (plot_r - plot_l))
 
     def py(y: float) -> int:
-        return int(height - margin - y / y_max * (height - 2 * margin))
+        return int(plot_b - (y - y_lo) / (y_hi - y_lo) * (plot_b - plot_t))
 
-    # Threshold line.
-    threshold_y = py(event["threshold"])
-    draw.line(
-        [(margin, threshold_y), (width - margin, threshold_y)], fill=MUTED, width=1
-    )
-    draw.text((margin, threshold_y - 14), "threshold", fill=MUTED)
+    for tick in (y_lo, (y_lo + y_hi) / 2.0, y_hi):
+        tick_y = py(tick)
+        draw.line([(plot_l, tick_y), (plot_r, tick_y)], fill=(238, 238, 238), width=1)
+        label = _fmt_tick(tick)
+        draw.text((4, tick_y - 12), label, fill=(80, 80, 80), font=small)
 
-    # Intensity polyline.
+    baseline_y = py(baseline)
+    threshold_y = py(threshold)
+    _dash_hline(draw, baseline_y, plot_l, plot_r, BASELINE, dash=2, gap=5, width=3)
+    _dash_hline(draw, threshold_y, plot_l, plot_r, MUTED, dash=10, gap=6, width=3)
+
     points = [(px(x), py(y)) for x, y in zip(xs, ys)]
     if len(points) >= 2:
-        draw.line(points, fill=ACCENT, width=2)
+        draw.line(points, fill=ACCENT, width=3)
     elif points:
         draw.ellipse(
-            [points[0][0] - 2, points[0][1] - 2, points[0][0] + 2, points[0][1] + 2],
+            [points[0][0] - 3, points[0][1] - 3, points[0][0] + 3, points[0][1] + 3],
             fill=ACCENT,
         )
 
-    draw.text((margin, 8), event["anomaly_id"], fill=ACCENT)
-    draw.text((margin, height - 28), "monitoring time (s)", fill=(80, 80, 80))
-    draw.text((8, height // 2), "intensity", fill=(80, 80, 80))
+    suppressed_x, suppressed_y = _suppressed_polyline(xs, ys, levels["suppressed"])
+    suppressed_pts: List[Tuple[float, float]] = []
+    for x, y in zip(suppressed_x, suppressed_y):
+        if x != x or y != y:
+            suppressed_pts.append((float("nan"), float("nan")))
+        else:
+            suppressed_pts.append((px(x), py(y)))
+    run: List[Tuple[float, float]] = []
+    runs: List[List[Tuple[float, float]]] = []
+    for point in suppressed_pts:
+        if point[0] != point[0]:
+            if len(run) >= 2:
+                runs.append(run)
+            run = []
+        else:
+            run.append(point)
+    if len(run) >= 2:
+        runs.append(run)
+    for segment in runs:
+        draw.line(segment, fill="white", width=7)
+        _dash_polyline(draw, segment, ACCENT, width=3)
+
+    for x_value, caption, align in (
+        (levels["start"], f"start {levels['start']:.1f}s", "right"),
+        (levels["end"], f"end {levels['end']:.1f}s", "left"),
+    ):
+        mark = px(x_value)
+        draw.line([(mark, plot_t), (mark, plot_b)], fill=MARKER, width=2)
+        caption_w = _text_width(small, caption)
+        if align == "right":
+            text_x = max(plot_l, mark - caption_w - 6)
+        else:
+            text_x = min(plot_r - caption_w, mark + 6)
+        draw.rectangle(
+            [text_x - 2, plot_t + 2, text_x + caption_w + 2, plot_t + 28],
+            fill="white",
+        )
+        draw.text((text_x, plot_t + 4), caption, fill=INK, font=small)
+
+    axis = "monitoring time (s)"
+    draw.text(
+        ((plot_l + plot_r - _text_width(small, axis)) // 2, height - 36),
+        axis,
+        fill=(80, 80, 80),
+        font=small,
+    )
 
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def _legend_html(include_suppressed: bool) -> str:
+    """Text legend using the same names as the interactive plot."""
+    items = [
+        ("solid", LABEL_INTENSITY),
+        ("dotted", LABEL_BASELINE),
+        ("threshold", LABEL_THRESHOLD),
+    ]
+    if include_suppressed:
+        items.insert(1, ("dashed", LABEL_SUPPRESSED))
+    parts = ["<ul class='legend'>"]
+    for kind, label in items:
+        parts.append(
+            f"<li><i class='swatch {kind}'></i> {html.escape(label)}</li>"
+        )
+    parts.append("</ul>")
+    return "".join(parts)
+
+
+def _fact(label: str, value: str) -> str:
+    return (
+        "<div class='fact'>"
+        f"<span class='k'>{html.escape(label)}</span> "
+        f"<span class='v'>{value}</span>"
+        "</div>"
+    )
+
+
+def _event_facts(
+    event: dict,
+    session_start,
+    calibration_seconds: float,
+) -> Tuple[str, bool]:
+    """Facts grid matching the expanded report card. Returns HTML and whether a span exists."""
+    wall_start = html.escape(format_offset_wall_time(session_start, event["start"]))
+    rel_start = monitoring_offset(event["start"], calibration_seconds)
+    ongoing = event.get("status") == "ongoing"
+    facts = [
+        _fact("Detector", f"<code>{html.escape(str(event.get('detector') or ''))}</code>"),
+    ]
+    if ongoing:
+        facts.append(_fact("Status", "ongoing"))
+        facts.append(_fact("Start", f"{rel_start:.2f}s ({wall_start})"))
+        facts.append(_fact("Elapsed so far", f"{event['duration']:.2f} s"))
+    else:
+        wall_end = html.escape(format_offset_wall_time(session_start, event["end"]))
+        rel_end = monitoring_offset(event["end"], calibration_seconds)
+        facts.append(_fact("Start", f"{rel_start:.2f}s ({wall_start})"))
+        facts.append(_fact("End", f"{rel_end:.2f}s ({wall_end})"))
+        facts.append(_fact("Duration", f"{event['duration']:.2f} s"))
+    levels = measurement_plot(event, calibration_seconds)
+    spans = (levels or {}).get("suppressed") or []
+    if levels is not None:
+        window = [
+            y
+            for x, y in zip(levels["xs"], levels["ys"])
+            if levels["start"] - 1e-6 <= x <= levels["end"] + 1e-6
+        ]
+        sample = window or levels["ys"]
+        peak = max(sample, key=lambda y: abs(y - levels["baseline"]))
+        facts.append(_fact("Peak intensity", f"{peak:.3f}"))
+        facts.append(_fact("Baseline", f"{levels['baseline']:.3f}"))
+        facts.append(_fact("Threshold", f"{levels['threshold']:.3f}"))
+    else:
+        facts.append(_fact("Peak intensity", f"{event['max_intensity']:.3f}"))
+        facts.append(_fact("Threshold", f"{event['threshold']:.3f}"))
+    return "<div class='facts'>" + "".join(facts) + "</div>", bool(spans)
+
+
+_CSS = """
+@page { size: A4; margin: 14mm; }
+html { font-size: 11pt; }
+body {
+  font-family: "Segoe UI", Helvetica, Arial, sans-serif;
+  color: #212121;
+  line-height: 1.4;
+  margin: 0 auto;
+  max-width: 980px;
+  padding: 1.25rem 1rem 2rem;
+}
+h1, h2, h3 { color: #212121; font-weight: 650; line-height: 1.25; }
+h1 { font-size: 1.45rem; margin: 0 0 0.6rem; }
+h2 { font-size: 1.2rem; margin: 1.4rem 0 0.5rem; break-after: avoid; page-break-after: avoid; }
+h3 { font-size: 1.05rem; margin: 0 0 0.45rem; break-after: avoid; page-break-after: avoid; }
+h4 { font-size: 0.95rem; margin: 0.8rem 0 0.25rem; break-after: avoid; page-break-after: avoid; }
+p { margin: 0.35rem 0; }
+code { background: #f4f4f4; padding: 0.05em 0.35em; border-radius: 3px; }
+.meta { color: #424242; }
+.event {
+  border-top: 1px solid #e0e0e0;
+  padding: 0.9rem 0 1.1rem;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.28rem 1.2rem;
+  margin: 0 0 0.75rem;
+}
+.fact .k { color: #424242; font-weight: 650; }
+.note { color: #616161; margin: 0.4rem 0 0.6rem; }
+.visual {
+  display: grid;
+  grid-template-columns: minmax(160px, 34%) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.clip, .plot {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+.clip { border: 2px solid #c62828; border-radius: 4px; }
+.legend {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.35rem;
+}
+.legend li { display: inline-block; margin: 0 0.85rem 0.25rem 0; }
+.swatch {
+  display: inline-block;
+  width: 1.7rem;
+  height: 0;
+  border-top: 3px solid #c62828;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}
+.swatch.dashed { border-top-style: dashed; }
+.swatch.dotted { border-top-style: dotted; border-top-color: #424242; }
+.swatch.threshold { border-top-style: dashed; border-top-color: #9e9e9e; }
+pre {
+  background: #fafafa;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: visible;
+  font-size: 0.82rem;
+}
+table { border-collapse: collapse; width: 100%; margin: 0.5rem 0 0.8rem; break-inside: avoid; page-break-inside: avoid; }
+td, th { border: 1px solid #e0e0e0; padding: 0.35rem 0.55rem; text-align: left; vertical-align: top; }
+img { max-width: 100%; height: auto; }
+.calibration-media { max-width: 100%; height: auto; border: 2px solid #c62828; border-radius: 4px; }
+@media print {
+  body { max-width: none; padding: 0; }
+  .event { break-inside: auto; }
+  .facts, .visual, .legend, table, h2, h3, h4 { break-inside: avoid; page-break-inside: avoid; }
+  img, .clip, .plot, .calibration-media { max-width: 100% !important; height: auto !important; }
+  pre { break-inside: auto; }
+}
+"""
 
 
 def write_html_report(
@@ -90,20 +368,15 @@ def write_html_report(
     calibration: Optional[dict],
     out_path: Path,
 ) -> Path:
-    """Write a self-contained HTML archive to ``out_path``."""
+    """Write a self-contained, print-friendly HTML archive to ``out_path``."""
     parts: List[str] = [
         "<!DOCTYPE html>",
         "<html lang='en'><head>",
         "<meta charset='utf-8'>",
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>",
         f"<title>Report: {html.escape(session['id'])}</title>",
-        "<style>",
-        "body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#222;}",
-        "h1,h2,h3{color:#b71c1c;} .meta{color:#555;} .event{border-top:1px solid #eee;padding:1.25rem 0;}",
-        "img{max-width:100%;border:2px solid #ffebee;border-radius:6px;}",
-        "pre{background:#fafafa;padding:0.75rem;border-radius:6px;overflow:auto;}",
-        "table{border-collapse:collapse;width:100%;margin:0.5rem 0;}",
-        "td,th{border:1px solid #eee;padding:0.4rem 0.6rem;text-align:left;}",
-        "</style></head><body>",
+        f"<style>{_CSS}</style>",
+        "</head><body>",
         f"<h1>Monitoring report: {html.escape(session['name'])}</h1>",
         "<p class='meta'>",
         f"<strong>Run:</strong> {html.escape(session['id'])}<br>",
@@ -127,7 +400,9 @@ def write_html_report(
         if calibration.get("media"):
             uri = _media_data_uri(calibration["media"])
             if uri:
-                parts.append(f"<p><img src='{uri}' alt='Calibration review'></p>")
+                parts.append(
+                    f"<p><img class='calibration-media' src='{uri}' alt='Calibration review'></p>"
+                )
         frame = (calibration.get("annotations") or {}).get("frame") or {}
         width = frame.get("width")
         height = frame.get("height")
@@ -163,51 +438,51 @@ def write_html_report(
 
     parts.append(f"<h2>Events ({len(events)})</h2>")
     session_start = session.get("started_at")
-    calibration = float(session.get("calibration_seconds") or 0.0)
+    calibration_seconds = float(session.get("calibration_seconds") or 0.0)
     for event in events:
         ongoing = event.get("status") == "ongoing"
         title = html.escape(event["anomaly_id"])
         if ongoing:
             title = f"{title} <em>(ongoing)</em>"
-        wall_start = html.escape(
-            format_offset_wall_time(session_start, event["start"])
-        )
-        rel_start = monitoring_offset(event["start"], calibration)
-        if ongoing:
-            timing = (
-                f"since {rel_start:.2f}s ({wall_start}) "
-                f"({event['duration']:.2f}s so far), peak {event['max_intensity']:.3f} "
-                f"vs threshold {event['threshold']:.3f}"
-            )
-        else:
-            wall_end = html.escape(
-                format_offset_wall_time(session_start, event["end"])
-            )
-            rel_end = monitoring_offset(event["end"], calibration)
-            timing = (
-                f"{rel_start:.2f}s – {rel_end:.2f}s "
-                f"({wall_start} – {wall_end}), "
-                f"({event['duration']:.2f}s), peak {event['max_intensity']:.3f} "
-                f"vs threshold {event['threshold']:.3f}"
-            )
+        facts, has_suppressed = _event_facts(event, session_start, calibration_seconds)
         parts += [
             "<section class='event'>",
             f"<h3>{title}</h3>",
-            f"<p>{timing}</p>",
+            facts,
         ]
+        if ongoing:
+            parts.append(
+                "<p class='note'>Evidence clip is generated when the anomaly ends.</p>"
+            )
+        clip = ""
         if event.get("media"):
             uri = _media_data_uri(event["media"])
             if uri:
-                parts.append(f"<p><img src='{uri}' alt='Event evidence'></p>")
+                clip = f"<img class='clip' src='{uri}' alt='Event evidence'>"
         plot_uri = "data:image/png;base64," + base64.b64encode(
-            _intensity_plot_png(event, calibration)
+            _intensity_plot_png(event, calibration_seconds)
         ).decode("ascii")
-        parts.append(f"<p><img src='{plot_uri}' alt='Intensity plot'></p>")
+        plot = (
+            _legend_html(has_suppressed)
+            + f"<img class='plot' src='{plot_uri}' alt='Intensity plot'>"
+        )
+        if clip:
+            parts.append(f"<div class='visual'>{clip}<div>{plot}</div></div>")
+        else:
+            parts.append(f"<div class='visual'><div>{plot}</div></div>")
         if event.get("metadata"):
+            parts.append("<h4>Detector metadata</h4>")
             parts.append(
                 "<pre>"
-                + html.escape(json.dumps(event["metadata"], indent=2))
+                + html.escape(
+                    json.dumps(metadata_for_display(event["metadata"]), indent=2)
+                )
                 + "</pre>"
+            )
+        if event.get("regions"):
+            parts.append(
+                "<p><strong>Highlighted regions:</strong> "
+                f"<code>{html.escape(str(event['regions']))}</code></p>"
             )
         parts.append("</section>")
 

@@ -71,6 +71,8 @@ class TemporalDetector(Detector):
         self._samples: Dict[str, list] = {NOISE: [], FLICKER: []}
         self._std_samples: list = []
         self._baseline_std = 1.0
+        self._baseline_noise = 0.0
+        self._baseline_flicker = 0.0
 
     # --- shared metric computation ----------------------------------------
     def _metrics(self, frame: Frame) -> Dict[str, float]:
@@ -116,6 +118,17 @@ class TemporalDetector(Detector):
     def _finish_calibration(self) -> CalibrationResult:
         sigma_k = float(self.config["sigma_k"])
         self._baseline_std = float(np.median(self._std_samples)) or 1.0
+        self._baseline_noise = (
+            float(np.median(self._samples[NOISE])) if self._samples[NOISE] else 0.0
+        )
+        self._baseline_flicker = (
+            float(np.median(self._samples[FLICKER])) if self._samples[FLICKER] else 0.0
+        )
+        self._calibrated = {
+            NOISE: self._baseline_noise,
+            FLICKER: self._baseline_flicker,
+            CONTRAST: self._baseline_std,
+        }
         contrast_samples = [
             abs(s / self._baseline_std - 1.0) for s in self._std_samples
         ]
@@ -130,14 +143,38 @@ class TemporalDetector(Detector):
                 contrast_samples, sigma_k, self.config["contrast_floor"]
             ),
         }
-        annotations = {"temporal": {"baseline_std": self._baseline_std}}
+        annotations = {
+            "temporal": {
+                "baseline_std": self._baseline_std,
+                "baseline_noise": self._baseline_noise,
+                "baseline_flicker": self._baseline_flicker,
+            }
+        }
         # Drop calibration samples — they are not needed in detection mode.
         self._samples = {NOISE: [], FLICKER: []}
         self._std_samples = []
         return CalibrationResult(thresholds=thresholds, annotations=annotations)
 
+    def measurement_tolerance(self, anomaly_id: str) -> float:
+        """Margin on the plotted scale.
+
+        Noise and flicker are already on the measurement scale. Contrast is
+        detected as a relative deviation, so the margin is that fraction of
+        the calibrated standard deviation.
+        """
+        threshold = float(self._thresholds.get(anomaly_id, 0.0))
+        if anomaly_id == CONTRAST:
+            return abs(self._baseline_std * threshold)
+        baseline = float(self._calibrated.get(anomaly_id, 0.0))
+        return abs(threshold - baseline)
+
     def _detect(self, frame: Frame) -> Dict[str, float]:
         metrics = self._metrics(frame)
+        self._measurements = {
+            NOISE: metrics[NOISE],
+            FLICKER: metrics[FLICKER],
+            CONTRAST: metrics["std"],
+        }
         return {
             NOISE: metrics[NOISE],
             FLICKER: metrics[FLICKER],

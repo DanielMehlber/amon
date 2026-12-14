@@ -136,6 +136,54 @@ class EventAggregator:
         )  # aid -> (streak start, last raw)
         # aid -> suppressor id for the current contiguous suppression streak
         self._suppress_streak: Dict[str, str] = {}
+        # Spans where the detection score was at or above threshold and a
+        # suppressor blocked the event. Closed spans are drained by the pipeline.
+        self._open_suppression: Dict[str, dict] = {}
+        self._closed_suppression: Dict[str, List[dict]] = {}
+
+    def open_suppression(self, anomaly_id: str) -> Optional[dict]:
+        """Span still blocked on the latest frame, or ``None``."""
+        span = self._open_suppression.get(anomaly_id)
+        return dict(span) if span is not None else None
+
+    def open_suppressions(self) -> Dict[str, dict]:
+        """Every channel still blocked on the latest frame."""
+        return {aid: dict(span) for aid, span in self._open_suppression.items()}
+
+    def pop_closed_suppression_spans(self) -> Dict[str, List[dict]]:
+        """Return and clear spans that finished on this or a previous frame."""
+        closed = {
+            aid: [dict(span) for span in spans]
+            for aid, spans in self._closed_suppression.items()
+            if spans
+        }
+        self._closed_suppression.clear()
+        return closed
+
+    def _track_suppression_spans(self, t: float) -> None:
+        """Record contiguous frames the aggregator has already marked suppressed.
+
+        ``_suppress_streak`` holds the blocker for every channel that is
+        above its detection threshold and blocked on this frame. A change
+        of blocker starts a new span. Leaving the map ends the span.
+        """
+        for aid, blocker in self._suppress_streak.items():
+            span = self._open_suppression.get(aid)
+            if span is None or span["suppressor"] != blocker:
+                if span is not None:
+                    self._closed_suppression.setdefault(aid, []).append(span)
+                self._open_suppression[aid] = {
+                    "start": t,
+                    "end": t,
+                    "suppressor": blocker,
+                }
+            else:
+                span["end"] = t
+        for aid in list(self._open_suppression):
+            if aid not in self._suppress_streak:
+                self._closed_suppression.setdefault(aid, []).append(
+                    self._open_suppression.pop(aid)
+                )
 
     def update(
         self, t: float, readings: Dict[str, Reading]
@@ -201,6 +249,7 @@ class EventAggregator:
                     aid,
                     self._suppress_streak.pop(aid),
                 )
+        self._track_suppression_spans(t)
 
         opened: List[str] = []
         closed: List[AnomalyEvent] = []

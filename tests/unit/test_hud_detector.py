@@ -244,3 +244,17 @@ class TestHudDetector:
             peaks[f"hud/{blinker}/blink"]
             > detector.thresholds()[f"hud/{blinker}/blink"]
         )
+
+    def test_steady_label_disappearance_is_missing(self, scene):
+        """STAT01 missing above threshold, text stays below during hud_missing."""
+        from amon.synthetic import SCHEDULE
+
+        start, end = next((s, e) for k, s, e in SCHEDULE if k == "hud_missing")
+        detector = self._fresh(scene, start - 5.0)
+        stat = next(
+            e.element_id for e in detector._elements.values() if e.text == "STAT01"
+        )
+        peaks = peak_intensities(detector, scene, start, end)
+        thresholds = detector.thresholds()
+        assert peaks[f"hud/{stat}/missing"] > thresholds[f"hud/{stat}/missing"]
+        assert peaks.get(f"hud/{stat}/text", 0.0) < thresholds[f"hud/{stat}/text"]

@@ -27,7 +27,7 @@ VideoSource ──frames──▶ Pipeline ──intensities──▶ EventAggre
                           ▼                            └─ SQLite writes (runtime/db.py)
                         ring buffer (evidence clips)
 
-Report UI (Panel, ui/report.py) ◀── reads ── SQLite + media files ── reads ──▶ Exporters
+Report UI (Panel, ui/report/) ◀── reads ── SQLite + media files ── reads ──▶ Exporters
 ```
 
 - `amon/runtime/pipeline.py` - the session lifecycle: calibration phase, switch to
@@ -37,7 +37,7 @@ Report UI (Panel, ui/report.py) ◀── reads ── SQLite + media files ─�
 - `amon/runtime/worker.py` - a `multiprocessing.Process` receiving jobs through a
   queue; the pipeline never blocks on I/O (non-functional requirement).
 - `amon/runtime/db.py` - SQLite persistence (sessions, calibrations, events).
-- `amon/ui/report.py`, `amon/ui/panel_offline.py`, `amon/export/exporters.py`, `amon/ui/plots.py` -
+- `amon/ui/report/`, `amon/ui/panel_offline.py`, `amon/export/exporters.py`, `amon/ui/plots.py` -
   Panel UI (with explicit offline resource configuration), standalone HTML export.
 - `amon/ui/settings.py`, `amon/ui/preview.py`, `amon/ui/tune.py` - the configuration
   tuning tool (`python -m amon tune <config>`): tunable-setting table,
@@ -250,8 +250,8 @@ outside the monitor process.
 (`media.queue_maxsize`, default 8) and a worker process. Ongoing refreshes
 are paced on **wall clock** (not video time) and dropped when the queue is
 full; final events apply back-pressure, then degrade to a DB-only write
-(no evidence frames) rather than aborting the session. Each worker job is isolated with try/except so one failure cannot
-kill the process. The pipeline aborts if the worker process dies so RAM
+(no evidence frames) rather than aborting the session. Each worker job is
+isolated with try/except so one failure cannot kill the process. The pipeline aborts if the worker process dies so RAM
 cannot grow without bound. Evidence clips are captured at `gif_max_fps`
 (not full source rate) and clipped to `media.max_clip_seconds`. A media
 failure never loses the event record.

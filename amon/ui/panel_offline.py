@@ -60,6 +60,9 @@ def configure_offline_panel(report_config: Optional[Dict[str, Any]] = None) -> N
     pn.extension(design="bootstrap", theme="default")
     if offline:
         pn.config.global_css.append(_OFFLINE_CSS)
+    # Let report card loads / periodic refreshes run off the UI thread.
+    if pn.config.nthreads is None:
+        pn.config.nthreads = 4
 
     _CONFIGURED = True
 
