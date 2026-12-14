@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from amon.ui.plots import (
@@ -33,18 +34,104 @@ MARKER = (97, 97, 97)
 INK = (33, 33, 33)
 
 # Wide enough that start/end labels stay readable when the plot is printed
-# beside the clip on an A4 page.
+# beside the clip on an A4 page. The embedded bitmap is then capped in height.
 _PLOT_W = 1100
 _PLOT_H = 520
 
+#: Embedded GIFs and stills are never taller than this.
+MAX_EXPORT_HEIGHT = 400
 
-def _media_data_uri(path: str) -> Optional[str]:
+
+def _fit_height(image: Image.Image, max_height: int = MAX_EXPORT_HEIGHT) -> Image.Image:
+    """Scale ``image`` down so its height is at most ``max_height``."""
+    image = image.convert("RGB")
+    if image.height <= max_height:
+        return image
+    width = max(1, int(round(image.width * max_height / image.height)))
+    return image.resize((width, max_height), Image.Resampling.LANCZOS)
+
+
+def _marker_score(image: Image.Image) -> int:
+    """How many highlight-red pixels the frame carries.
+
+    Event GIFs draw anomaly boxes and the anomaly id in pure red. A frame
+    with those pixels is one where the marker is on and the anomaly shows.
+    """
+    red, green, blue = np.asarray(image.convert("RGB")).transpose(2, 0, 1)
+    return int(np.count_nonzero((red > 180) & (green < 80) & (blue < 80)))
+
+
+def _png_bytes(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _resized_gif_bytes(path: Path, max_height: int = MAX_EXPORT_HEIGHT) -> bytes:
+    """GIF bytes, scaled down when the frame is taller than ``max_height``."""
+    image = Image.open(path)
+    if image.height <= max_height:
+        return path.read_bytes()
+    frames = []
+    duration = int(image.info.get("duration") or 100)
+    count = getattr(image, "n_frames", 1)
+    for index in range(count):
+        image.seek(index)
+        frames.append(_fit_height(image, max_height))
+        duration = int(image.info.get("duration") or duration)
+    buffer = io.BytesIO()
+    frames[0].save(
+        buffer,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=duration,
+        loop=0,
+    )
+    return buffer.getvalue()
+
+
+def _evidence_still_bytes(path: Path, max_height: int = MAX_EXPORT_HEIGHT) -> bytes:
+    """One PNG from a GIF: a frame where the anomaly marker is active."""
+    image = Image.open(path)
+    count = getattr(image, "n_frames", 1)
+    scored = []
+    for index in range(count):
+        image.seek(index)
+        frame = image.convert("RGB")
+        scored.append((index, _marker_score(frame), frame))
+    best = max(score for _, score, _ in scored)
+    if best < 12:
+        chosen = scored[count // 2][2]
+    else:
+        marked = [
+            (index, frame)
+            for index, score, frame in scored
+            if score >= max(12, int(best * 0.5))
+        ]
+        chosen = marked[len(marked) // 2][1]
+    return _png_bytes(_fit_height(chosen, max_height))
+
+
+def _data_uri(mime: str, data: bytes) -> str:
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+
+
+def _embedded_media(path: str, *, include_gifs: bool) -> Optional[str]:
+    """Data URI for an evidence or calibration file, height-capped.
+
+    GIFs stay animated when ``include_gifs`` is set. Otherwise a GIF becomes
+    one PNG of a frame where the marker is on.
+    """
     file_path = Path(path)
     if not file_path.exists():
         return None
-    mime = "image/gif" if file_path.suffix.lower() == ".gif" else "image/png"
-    encoded = base64.b64encode(file_path.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{encoded}"
+    if file_path.suffix.lower() == ".gif":
+        if include_gifs:
+            return _data_uri("image/gif", _resized_gif_bytes(file_path))
+        return _data_uri("image/png", _evidence_still_bytes(file_path))
+    image = _fit_height(Image.open(file_path))
+    return _data_uri("image/png", _png_bytes(image))
 
 
 def _font(size: int) -> ImageFont.ImageFont:
@@ -367,8 +454,14 @@ def write_html_report(
     events: list,
     calibration: Optional[dict],
     out_path: Path,
+    *,
+    include_gifs: bool = True,
 ) -> Path:
-    """Write a self-contained, print-friendly HTML archive to ``out_path``."""
+    """Write a self-contained, print-friendly HTML archive to ``out_path``.
+
+    ``include_gifs`` embeds the evidence clips. When it is false, each clip
+    is one still of a frame where the anomaly marker is active.
+    """
     parts: List[str] = [
         "<!DOCTYPE html>",
         "<html lang='en'><head>",
@@ -398,7 +491,7 @@ def write_html_report(
         parts.append("<p><em>Not recorded.</em></p>")
     else:
         if calibration.get("media"):
-            uri = _media_data_uri(calibration["media"])
+            uri = _embedded_media(calibration["media"], include_gifs=include_gifs)
             if uri:
                 parts.append(
                     f"<p><img class='calibration-media' src='{uri}' alt='Calibration review'></p>"
@@ -456,12 +549,15 @@ def write_html_report(
             )
         clip = ""
         if event.get("media"):
-            uri = _media_data_uri(event["media"])
+            uri = _embedded_media(event["media"], include_gifs=include_gifs)
             if uri:
                 clip = f"<img class='clip' src='{uri}' alt='Event evidence'>"
-        plot_uri = "data:image/png;base64," + base64.b64encode(
-            _intensity_plot_png(event, calibration_seconds)
-        ).decode("ascii")
+        plot_uri = _data_uri(
+            "image/png",
+            _png_bytes(
+                _fit_height(Image.open(io.BytesIO(_intensity_plot_png(event, calibration_seconds))))
+            ),
+        )
         plot = (
             _legend_html(has_suppressed)
             + f"<img class='plot' src='{plot_uri}' alt='Intensity plot'>"

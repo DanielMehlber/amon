@@ -4,9 +4,11 @@ Exporters are looked up by format name in :data:`EXPORTERS`; adding a new
 format means implementing :class:`Exporter` and registering the class -
 the CLI and report UI pick it up automatically.
 
-The bundled :class:`HtmlArchiveExporter` writes a lightweight standalone
-HTML file with base64-embedded media and static intensity plots — no
-Panel/Bokeh runtime required to open it.
+The bundled HTML exporters write a lightweight standalone file with
+base64-embedded media and static intensity plots — no Panel/Bokeh runtime
+required to open it. ``html`` keeps the evidence GIFs. ``html-small``
+replaces each GIF with one still where the anomaly marker is active.
+Embedded GIFs and images are at most 400 px tall.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ class Exporter(ABC):
 
     #: Format name used in the config, CLI and UI.
     format: str = ""
+    #: Label shown in the report's export menu.
+    label: str = ""
     #: File suffix of the produced artifact.
     suffix: str = ""
 
@@ -36,21 +40,38 @@ class Exporter(ABC):
 
 
 class HtmlArchiveExporter(Exporter):
-    """Standalone offline HTML archive with embedded media and plots."""
+    """Standalone offline HTML archive with embedded GIFs and plots."""
 
     format = "html"
+    label = "Full HTML (with GIFs)"
     suffix = ".html"
 
     def export(
         self, session: dict, events: list, calibration: Optional[dict], out_path: Path
     ) -> Path:
-        return write_html_report(session, events, calibration, out_path)
+        return write_html_report(session, events, calibration, out_path, include_gifs=True)
+
+
+class HtmlSmallExporter(Exporter):
+    """HTML archive with one marked still per event instead of a GIF."""
+
+    format = "html-small"
+    label = "Small HTML (no GIFs)"
+    suffix = ".small.html"
+
+    def export(
+        self, session: dict, events: list, calibration: Optional[dict], out_path: Path
+    ) -> Path:
+        return write_html_report(
+            session, events, calibration, out_path, include_gifs=False
+        )
 
 
 class CsvEventsExporter(Exporter):
     """Tabular export of anomaly events (one row per occurrence)."""
 
     format = "csv"
+    label = "CSV"
     suffix = ".csv"
 
     def export(
@@ -60,6 +81,7 @@ class CsvEventsExporter(Exporter):
 
 
 EXPORTERS: Dict[str, Type[Exporter]] = {
+    HtmlSmallExporter.format: HtmlSmallExporter,
     HtmlArchiveExporter.format: HtmlArchiveExporter,
     CsvEventsExporter.format: CsvEventsExporter,
 }

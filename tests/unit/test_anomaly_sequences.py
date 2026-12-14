@@ -11,7 +11,7 @@ import pytest
 
 from amon.config import DEFAULTS
 from amon.detectors.hud import HudDetector
-from amon.detectors.temporal import CONTRAST, FLICKER, TemporalDetector
+from amon.detectors.temporal import FLICKER, TemporalDetector
 from amon.model import Frame
 from amon.runtime.aggregate import EventAggregator, Reading
 from amon.synthetic import FPS, NEW_HUDS, SyntheticVideo
@@ -648,7 +648,6 @@ class TestAnomalySequences:
                 "suppresses": {
                     "temporal/flicker": ["*"],
                     "temporal/noise": ["temporal/contrast"],
-                    "temporal/contrast": ["hud/*"],
                     "hud/#/size": ["hud/#/text"],
                 },
             }
@@ -690,54 +689,6 @@ class TestAnomalySequences:
         # linger is measured from the last above-threshold flicker frame.
         assert after[0] >= flicker_end + linger - 1e-6
         assert after[0] <= flicker_end + linger + 1.0
-
-    def test_contrast_window_raises_no_hud_blink_or_missing(self):
-        """S-29: contrast is a global photometric disturbance, so HUD element events are not counted — same rule as flicker, not an edge case."""
-        from amon.synthetic import SCHEDULE
-
-        scene = SyntheticVideo()
-        start, end = next((s, e) for k, s, e in SCHEDULE if k == "contrast")
-        assert "contrast" in scene.active(0.5 * (start + end))
-        hud = HudDetector()
-        temporal = TemporalDetector()
-        calibrate(hud, scene)
-        calibrate(temporal, scene)
-        aggregation = DEFAULTS["aggregation"]
-        agg = EventAggregator(
-            {
-                "cooldown_seconds": aggregation["cooldown_seconds"],
-                "min_duration_seconds": aggregation["min_duration_seconds"],
-                "suppression_linger_seconds": aggregation["suppression_linger_seconds"],
-                "suppresses": {
-                    "temporal/flicker": ["*"],
-                    "temporal/noise": ["temporal/contrast"],
-                    "temporal/contrast": ["hud/*"],
-                    "hud/#/size": ["hud/#/text"],
-                },
-            }
-        )
-        contrast_opened = []
-        hud_opened = []
-        for i in _indices(start - 2.0, end + 2.0):
-            t = i / FPS
-            frame = Frame(index=i, timestamp=t, image=scene.frame(t, index=i))
-            readings = {}
-            for detector in (temporal, hud):
-                intensities = detector.process(frame)
-                thresholds = detector.thresholds()
-                for aid, intensity in intensities.items():
-                    readings[aid] = Reading(intensity, thresholds[aid], detector.name)
-            opened, _, _ = agg.update(t, readings)
-            if CONTRAST in opened:
-                contrast_opened.append(t)
-            if start <= t < end:
-                hud_opened.extend(
-                    aid
-                    for aid in opened
-                    if aid.startswith("hud/") and (aid.endswith("/blink") or aid.endswith("/missing"))
-                )
-        assert contrast_opened, "temporal/contrast did not open"
-        assert hud_opened == []
 
     def test_noise_burst_does_not_hide_cam01_text_change(self, hud_template, clean_scene):
         """S-30: CAM01 text changed to ERR42 during a noise burst must still raise hud/cam01/text."""

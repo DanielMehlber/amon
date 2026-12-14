@@ -172,12 +172,13 @@ the YAML.
 
 ### 5. Export a report
 
-From the report's **Export** tab, choose **html** or **csv**. Or, from a
-terminal, pass the session name printed at the end of `monitor` (also the
-folder name under `data/media/`):
+From the report's **Export** tab, choose **Small HTML (no GIFs)**,
+**Full HTML (with GIFs)**, or **CSV**. Or, from a terminal, pass the session
+name printed at the end of `monitor` (also the folder name under `data/media/`):
 
 ```bash
 python -m amon export test.yaml --session <session-id> --format html
+python -m amon export test.yaml --session <session-id> --format html-small
 python -m amon export test.yaml --session <session-id> --format csv
 ```
 
@@ -428,19 +429,23 @@ above or below the detection score printed on the row.
 
 ## Exporting reports
 
-On the report's **Export** tab, choose **html** or **csv** and click
-**Export report**. Or run:
+On the report's **Export** tab, choose **Small HTML (no GIFs)**,
+**Full HTML (with GIFs)**, or **CSV**, then click **Export report**. Or run:
 
 ```bash
 python -m amon export test.yaml --session <session-id> --format html
+python -m amon export test.yaml --session <session-id> --format html-small
 python -m amon export test.yaml --session <session-id> --format csv
 ```
 
 The session id is the name printed when monitoring finishes, and the
-folder name under `data/media/`. HTML archives embed the clip and the
-intensity plot and work with no report server. Open the file in a browser
-and print to PDF (A4, background graphics on) when someone else needs a
-document they can read offline. CSV is one row per anomaly, with times in
-seconds after calibration (`start_s` / `end_s`) and wall-clock times.
-Exports go to `<data_dir>/exports/`. Use `--output` for another path. The
-format defaults to `export.format` in the config.
+folder name under `data/media/`. Full HTML embeds the evidence GIF and the
+intensity plot. Small HTML uses one still per event, taken from a frame
+where the anomaly marker is active, and contains no GIF. Embedded GIFs and
+images are at most 400 px tall. Either file works with no report server.
+Open it in a browser and print to PDF (A4, background graphics on) when
+someone else needs a document they can read offline. CSV is one row per
+anomaly, with times in seconds after calibration (`start_s` / `end_s`) and
+wall-clock times. Exports go to `<data_dir>/exports/`. Use `--output` for
+another path. The format defaults to `export.format` in the config
+(`html`, `html-small`, or `csv`).

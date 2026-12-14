@@ -88,7 +88,8 @@ hr { border: none; border-top: 1px solid #ddd; margin: 1.4rem 0; }
 <tr><td><code>amon tune KONFIG.yaml</code></td><td>Web-Konfigurator mit Live-Kalibrierungsvorschau starten (Port 5007, änderbar mit <code>--port</code>)</td></tr>
 <tr><td><code>amon monitor KONFIG.yaml</code></td><td>Überwachungssitzung starten: Kalibrierung, anschließend laufende Erkennung</td></tr>
 <tr><td><code>amon report KONFIG.yaml</code></td><td>Interaktiven Bericht im Browser öffnen (Port 5006)</td></tr>
-<tr><td><code>amon export KONFIG.yaml --session SITZUNG --format html</code></td><td>Sitzung als eigenständiges HTML-Archiv exportieren</td></tr>
+<tr><td><code>amon export KONFIG.yaml --session SITZUNG --format html</code></td><td>Sitzung als HTML-Archiv mit GIFs exportieren</td></tr>
+<tr><td><code>amon export KONFIG.yaml --session SITZUNG --format html-small</code></td><td>Sitzung als kleines HTML ohne GIFs exportieren</td></tr>
 <tr><td><code>amon export KONFIG.yaml --session SITZUNG --format csv</code></td><td>Sitzung tabellarisch als CSV exportieren</td></tr>
 </table>
 <p>Weitere Optionen: <code>--max-frames</code> und Log-Level bei <code>monitor</code>, <code>--output</code> bei <code>export</code>.</p>
@@ -177,7 +178,7 @@ hr { border: none; border-top: 1px solid #ddd; margin: 1.4rem 0; }
 <tr><td><code>aggregation.suppresses</code></td><td>Ausschlusshierarchie zwischen Anomalietypen</td></tr>
 <tr><td><code>data_dir</code></td><td>Ablage für Datenbank, Medien und Exporte</td></tr>
 <tr><td><code>report.port</code> / <code>report.address</code></td><td>Port und Bind-Adresse der Bericht-UI</td></tr>
-<tr><td><code>export.format</code></td><td>Standardformat <code>html</code> oder <code>csv</code></td></tr>
+<tr><td><code>export.format</code></td><td>Standardformat <code>html</code>, <code>html-small</code> oder <code>csv</code></td></tr>
 </table>
 <p>Die Detektorschwellwerte entstehen in der Kalibrierung. Optional steuert <code>tolerance</code>, wie weit die Intensität darüber liegen muss — als einzelner Faktor oder je Anomalietyp. Beispiel: <code>1.2</code> verlangt 20 % über dem kalibrierten Wert.</p>
 <pre><code class="language-yaml">detectors:
@@ -229,15 +230,17 @@ hr { border: none; border-top: 1px solid #ddd; margin: 1.4rem 0; }
 <li>darunter Framegröße, FPS, Elementliste und Schwellwerte</li>
 </ul>
 <h3>Register Export</h3>
-<p>Darüber erzeugen Sie HTML- oder CSV-Berichte; Ablage standardmäßig unter <code>data_dir/exports</code>.</p>
+<p>Darüber wählen Sie <strong>Small HTML (no GIFs)</strong>, <strong>Full HTML (with GIFs)</strong> oder <strong>CSV</strong>. Das kleine HTML ersetzt jedes Beweis-GIF durch ein Standbild, auf dem die Markierung aktiv ist und die Anomalie zu sehen ist. GIFs und Bilder sind höchstens 400 px hoch. Ablage standardmäßig unter <code>data_dir/exports</code>.</p>
 <hr/>
 <h2>7. Export über die Kommandozeile</h2>
 <p>Wenn Sitzungs-ID und Format bekannt sind:</p>
 <pre><code class="language-bat">amon export stream.yaml --session SITZUNGSNAME --format csv
-amon export stream.yaml --session SITZUNGSNAME --format html</code></pre>
+amon export stream.yaml --session SITZUNGSNAME --format html
+amon export stream.yaml --session SITZUNGSNAME --format html-small</code></pre>
 <table>
 <tr><th>Format</th><th>Ergebnis</th></tr>
-<tr><td><code>html</code></td><td>Eigenständiges Offline-Archiv einschließlich Medien</td></tr>
+<tr><td><code>html</code></td><td>Eigenständiges Offline-Archiv mit GIFs (Höhe max. 400 px)</td></tr>
+<tr><td><code>html-small</code></td><td>Dasselbe ohne GIFs: ein Standbild je Ereignis, Markierung aktiv</td></tr>
 <tr><td><code>csv</code></td><td>Eine Zeile je Anomalie, geeignet für Tabellenkalkulation</td></tr>
 </table>
 <p>Mit <code>--output</code> legen Sie einen abweichenden Zielpfad fest. Die Sitzungs-ID finden Sie im Bericht unter „Monitoring session“ sowie als Ordnername unter <code>data/media</code>.</p>

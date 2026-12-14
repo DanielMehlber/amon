@@ -164,9 +164,8 @@ Verwandte sekundäre Signale werden für die Überlappung **nicht** als eigene
 Ereignisse gespeichert. `temporal/flicker` unterdrückt jeden anderen Kanal.
 HUD-Elementereignisse werden während des Flackerns nicht gezählt, weil
 Sichtbarkeit und Blinken bei flackerndem Bild nicht messbar sind.
-`temporal/contrast` unterdrückt `hud/*` bei einem globalen
-Helligkeitseinbruch aus demselben Grund. Rauschen unterdrückt HUD-Text
-nicht. Die Größe eines Elements unterdrückt den Text desselben Elements.
+Ein Kontrastwechsel blockiert andere Kanäle nicht. Rauschen unterdrückt
+HUD-Text nicht. Die Größe eines Elements unterdrückt den Text desselben Elements.
 Einen Positions-Unterdrücker gibt es nicht.
 
 ### 6.4 Korrelation und Nachweis

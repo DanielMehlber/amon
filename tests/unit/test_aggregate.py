@@ -8,7 +8,6 @@ RULES = SuppressionRules(
     {
         "temporal/flicker": ["*"],
         "temporal/noise": ["temporal/contrast", "hud/*"],
-        "temporal/contrast": ["hud/*"],
         "hud/#/size": ["hud/#/text"],
     }
 )
@@ -227,7 +226,6 @@ class TestEventAggregator:
                 "suppresses": {
                     "temporal/flicker": ["*"],
                     "temporal/noise": ["temporal/contrast"],
-                    "temporal/contrast": ["hud/*"],
                     "hud/#/size": ["hud/#/text"],
                 },
             }
@@ -246,37 +244,6 @@ class TestEventAggregator:
         assert len(opened_at) == 1
         assert opened_at[0] >= flicker_end + linger - 1e-9
         assert opened_at[0] == pytest.approx(flicker_end + linger)
-
-    def test_contrast_suppresses_hud_blink_and_missing(self):
-        """S-29: temporal/contrast must keep hud/cam01/blink and hud/cam01/missing from opening while contrast is above threshold."""
-        agg = EventAggregator(
-            {
-                "cooldown_seconds": 0.5,
-                "min_duration_seconds": 0.4,
-                "suppresses": {
-                    "temporal/flicker": ["*"],
-                    "temporal/contrast": ["hud/*"],
-                    "hud/#/size": ["hud/#/text"],
-                },
-            }
-        )
-        opened = []
-        for i in range(40):
-            t = round(i * 0.1, 1)
-            above = 1.0 <= t <= 3.0
-            o, _, _ = agg.update(
-                t,
-                {
-                    "temporal/contrast": Reading(5.0 if above else 0.0, 1.0, "temporal"),
-                    "hud/cam01/blink": Reading(5.0 if above else 0.0, 1.0, "hud"),
-                    "hud/cam01/missing": Reading(5.0 if above else 0.0, 1.0, "hud"),
-                },
-            )
-            if above:
-                opened.extend(o)
-        assert "temporal/contrast" in opened
-        assert "hud/cam01/blink" not in opened
-        assert "hud/cam01/missing" not in opened
 
     def test_suppression_span_ends_when_the_block_ends(self):
         """The span is the frames the aggregator blocked, not linger added after the fact."""

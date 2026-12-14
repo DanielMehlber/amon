@@ -117,7 +117,6 @@ aggregation:
   suppresses:
     temporal/flicker: ["*"]
     temporal/noise: ["temporal/contrast"]
-    temporal/contrast: ["hud/*"]
     hud/#/size: ["hud/#/text"]
 
 media:
@@ -133,7 +132,7 @@ report:
   # websocket_origin: null   # override WebSocket origins (list) if needed
 
 export:
-  format: html               # html | csv
+  format: html               # html | html-small | csv
 
 logging:
   console: true

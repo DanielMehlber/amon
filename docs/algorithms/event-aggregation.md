@@ -25,7 +25,7 @@ the text metric of that same element:
 | Root cause | What stays uncounted |
 |---|---|
 | Flicker | Every other channel (`temporal/flicker`). HUD element events are not counted, because visibility and blink cannot be measured while the picture is flickering. |
-| Contrast | HUD channels (`temporal/contrast` suppresses `hud/*`). During a global brightness crush, HUD element events are not counted, for the same reason. |
+| Contrast | Nothing. A contrast change is recorded on its own and does not block other anomalies. |
 | Noise burst | The contrast metric may twitch. Noise does not suppress HUD text. |
 | HUD resize | Text on that same element (`hud/#/size` → `hud/#/text`). There is no position suppressor. |
 
@@ -45,7 +45,7 @@ Patterns look like paths: `temporal/flicker`, `hud/*/text`, `hud/#/size`.
 
 So when two HUD elements change in parallel, size on `cam01` does **not**
 hide text on `temp22`. `temporal/flicker` suppresses every other channel.
-`temporal/contrast` suppresses `hud/*`. Noise does not suppress HUD text.
+Contrast does not. Noise does not suppress HUD text.
 
 ## Suppression linger
 

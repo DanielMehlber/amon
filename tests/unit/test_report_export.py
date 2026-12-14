@@ -1,10 +1,29 @@
 """Tests for the report UI construction and the HTML archive export."""
 
 import csv
+import io
 from pathlib import Path
 import pytest
+from PIL import Image, ImageDraw
 from amon.runtime.db import Database
 from amon.export.exporters import EXPORTERS, export_session
+from amon.export.html_export import (
+    _evidence_still_bytes,
+    _marker_score,
+    _resized_gif_bytes,
+)
+
+
+def _embedded_heights(html: str, mime: str) -> list:
+    import base64
+    import re
+
+    heights = []
+    for blob in re.findall(rf"data:{mime};base64,([A-Za-z0-9+/=]+)", html):
+        image = Image.open(io.BytesIO(base64.b64decode(blob)))
+        heights.append(image.height)
+    return heights
+
 
 @pytest.fixture
 def session_data(completed_session):
@@ -51,6 +70,27 @@ class TestHtmlExport:
         assert "page-break-inside" in html
         assert Path(out).stat().st_size > 10_000
         assert "<script" not in html.lower()
+        assert _embedded_heights(html, "image/gif")
+        assert max(_embedded_heights(html, "image/gif")) <= 400
+        assert max(_embedded_heights(html, "image/png")) <= 400
+
+    def test_small_html_uses_a_still_instead_of_a_gif(self, session_data, tmp_path):
+        """Small HTML keeps a marked frame and does not embed a GIF."""
+        config, session_id, _ = session_data
+        out = export_session(
+            config, session_id, "html-small", str(tmp_path / "report.small.html")
+        )
+        html = Path(out).read_text(encoding="utf-8", errors="ignore")
+        assert "image/gif" not in html
+        assert "image/png" in html
+        assert max(_embedded_heights(html, "image/png")) <= 400
+
+    def test_small_html_default_name(self, session_data):
+        """The small archive does not overwrite the full HTML export."""
+        config, session_id, _ = session_data
+        out = export_session(config, session_id, "html-small")
+        assert Path(out).name.endswith(".small.html")
+        assert Path(out).exists()
 
     def test_default_output_location(self, session_data):
         """Asserts the default export path is under data_dir/exports and exists."""
@@ -58,6 +98,38 @@ class TestHtmlExport:
         out = export_session(config, session_id)
         assert Path(out).exists()
         assert Path(out).parent == Path(config["data_dir"]) / "exports"
+
+
+def test_still_uses_the_frame_where_the_marker_is_active(tmp_path):
+    """The small-export still is a frame that actually carries the red marker."""
+    frames = []
+    for index in range(5):
+        image = Image.new("RGB", (80, 60), (20, 20, 20))
+        if index == 3:
+            ImageDraw.Draw(image).rectangle((8, 8, 50, 40), outline=(255, 0, 0), width=3)
+        frames.append(image)
+    path = tmp_path / "clip.gif"
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=80, loop=0)
+    still = Image.open(io.BytesIO(_evidence_still_bytes(path)))
+    assert still.size == (80, 60)
+    assert _marker_score(still) > 12
+
+
+def test_tall_gif_export_is_capped_at_400px(tmp_path):
+    """A GIF taller than 400 px is scaled down, keeping its aspect ratio."""
+    image = Image.new("RGB", (100, 800), (30, 30, 30))
+    path = tmp_path / "tall.gif"
+    image.save(path, format="GIF")
+    exported = Image.open(io.BytesIO(_resized_gif_bytes(path)))
+    assert exported.height == 400
+    assert exported.width == 50
+
+
+def test_export_menu_offers_small_and_full_html():
+    """The two HTML archives are distinct formats with the names shown in the UI."""
+    assert EXPORTERS["html-small"].label == "Small HTML (no GIFs)"
+    assert EXPORTERS["html"].label == "Full HTML (with GIFs)"
+
 
 class TestCsvExport:
     def test_export_produces_analyzable_table(self, session_data, tmp_path):

@@ -225,8 +225,7 @@ segment and binds across suppressor/target when both sides use the same
 There is no position suppressor. ``temporal/flicker`` suppresses every
 other channel, so HUD element events are not counted while the picture is
 flickering: visibility and blink cannot be measured then.
-``temporal/contrast`` suppresses ``hud/*`` during a global brightness crush,
-for the same reason. Noise does not suppress HUD text.
+Contrast does not block other channels. Noise does not suppress HUD text.
 While a suppressor is raw-active - and for `suppression_linger_seconds`
 after a *sustained* suppressor subsides, giving windowed metrics time to
 drain - matching targets cannot open events.
@@ -258,11 +257,11 @@ failure never loses the event record.
 
 ## Export architecture
 
-`exporters.Exporter` is the interface (`format`, `suffix`, `export()`);
+`exporters.Exporter` is the interface (`format`, `label`, `suffix`, `export()`);
 implementations register in the `EXPORTERS` dict and become available to
-the CLI (`--format`) and the UI automatically. `HtmlArchiveExporter`
-builds a static Panel layout and saves it with inlined Bokeh resources and
-base64-embedded media - a single self-contained file.
+the CLI (`--format`) and the UI automatically. `html` embeds the evidence
+GIFs. `html-small` replaces each GIF with one still of a frame where the
+anomaly marker is active. Embedded GIFs and images are at most 400 px tall.
 
 ## Configuration tuning tool
 

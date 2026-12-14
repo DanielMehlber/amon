@@ -33,7 +33,6 @@ def _suppressing_aggregator() -> EventAggregator:
             "suppresses": {
                 "temporal/flicker": ["*"],
                 "temporal/noise": ["temporal/contrast"],
-                "temporal/contrast": ["hud/*"],
                 "hud/#/size": ["hud/#/text"],
             },
         }

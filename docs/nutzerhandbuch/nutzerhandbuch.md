@@ -36,7 +36,8 @@ Alle Befehle werden im Bundle-Verzeichnis ausgeführt.
 | `amon tune KONFIG.yaml` | Web-Konfigurator mit Live-Kalibrierungsvorschau starten (Port 5007, änderbar mit `--port`) |
 | `amon monitor KONFIG.yaml` | Überwachungssitzung starten: Kalibrierung, anschließend laufende Erkennung |
 | `amon report KONFIG.yaml` | Interaktiven Bericht im Browser öffnen (Port 5006) |
-| `amon export KONFIG.yaml --session SITZUNG --format html` | Sitzung als eigenständiges HTML-Archiv exportieren |
+| `amon export KONFIG.yaml --session SITZUNG --format html` | Sitzung als HTML-Archiv mit GIFs exportieren |
+| `amon export KONFIG.yaml --session SITZUNG --format html-small` | Sitzung als kleines HTML ohne GIFs exportieren |
 | `amon export KONFIG.yaml --session SITZUNG --format csv` | Sitzung tabellarisch als CSV exportieren |
 
 Weitere Optionen: `--max-frames` und Log-Level bei `monitor`, `--output` bei `export`.
@@ -192,7 +193,7 @@ angepasst werden:
 | `aggregation.suppresses` | Ausschlusshierarchie zwischen Anomalietypen |
 | `data_dir` | Ablage für Datenbank, Medien und Exporte |
 | `report.port` / `report.address` | Port und Bind-Adresse der Bericht-UI |
-| `export.format` | Standardformat `html` oder `csv` |
+| `export.format` | Standardformat `html`, `html-small` oder `csv` |
 
 Die Detektorschwellwerte entstehen in der Kalibrierung. Optional steuert
 `tolerance`, wie weit die Intensität darüber liegen muss — als einzelner Faktor
@@ -283,8 +284,10 @@ In der Abbildung:
 
 ### Register Export
 
-Darüber erzeugen Sie HTML- oder CSV-Berichte; Ablage standardmäßig unter
-`data_dir/exports`.
+Darüber wählen Sie **Small HTML (no GIFs)**, **Full HTML (with GIFs)** oder
+**CSV**. Das kleine HTML ersetzt jedes Beweis-GIF durch ein Standbild, auf
+dem die Markierung aktiv ist und die Anomalie zu sehen ist. GIFs und Bilder
+sind höchstens 400 px hoch. Ablage standardmäßig unter `data_dir/exports`.
 
 ---
 
@@ -295,11 +298,13 @@ Wenn Sitzungs-ID und Format bekannt sind:
 ```bat
 amon export stream.yaml --session SITZUNGSNAME --format csv
 amon export stream.yaml --session SITZUNGSNAME --format html
+amon export stream.yaml --session SITZUNGSNAME --format html-small
 ```
 
 | Format | Ergebnis |
 |---|---|
-| `html` | Eigenständiges Offline-Archiv einschließlich Medien |
+| `html` | Eigenständiges Offline-Archiv mit GIFs (Höhe max. 400 px) |
+| `html-small` | Dasselbe ohne GIFs: ein Standbild je Ereignis, Markierung aktiv |
 | `csv` | Eine Zeile je Anomalie, geeignet für Tabellenkalkulation |
 
 Mit `--output` legen Sie einen abweichenden Zielpfad fest. Die Sitzungs-ID

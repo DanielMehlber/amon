@@ -128,8 +128,12 @@ FLICKER_CARRY_SIDE_EFFECTS = (
 
 #: Non-flicker side effects the schedule still accepts in e2e (HUD size can
 #: tug nearby track points even though HUD boxes themselves are masked).
+#: Contrast does not block other channels. The crush pulls HUD ink below
+#: the bright threshold and shifts blink rates, so those events are real.
 KNOWN_SCHEDULE_SIDE_EFFECTS = (
     ("spatial/distortion", 65.0, 68.0),
+    ("hud/*/blink", 33.0, 36.5),
+    ("hud/*/missing", 33.0, 36.5),
 )
 
 #: How many distinct events are expected for a schedule key (default 1).

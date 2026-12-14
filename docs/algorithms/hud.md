@@ -93,9 +93,9 @@ steadily visible element is `hud/<id>/missing`.
 
 During temporal flicker, HUD element events are not counted, because
 visibility and blink cannot be measured while the picture is flickering.
-`temporal/flicker` suppresses every other channel. During temporal contrast
-(a global brightness crush), HUD element events are likewise not counted
-(`temporal/contrast` suppresses `hud/*`). Noise does not suppress HUD text.
+`temporal/flicker` suppresses every other channel. A contrast change does
+not: HUD events during a brightness crush are counted on their own. Noise
+does not suppress HUD text.
 
 ## Unexpected / new text
 
