@@ -42,6 +42,13 @@ class TestHtmlExport:
         assert "Frame size:" in html
         assert "320×240" in html
         assert "FPS:" in html
+        assert "class='facts'" in html
+        assert "class='visual'" in html
+        assert "intensity" in html
+        assert "calibrated baseline" in html
+        assert "threshold (baseline+tolerance)" in html
+        assert "suppressed by other anomalies" in html
+        assert "page-break-inside" in html
         assert Path(out).stat().st_size > 10_000
         assert "<script" not in html.lower()
 
@@ -105,20 +112,18 @@ class TestReportUi:
             "Export",
         ]
 
-    def test_event_filter_and_catalog(self, session_data):
-        """Asserts event filtering keeps matching ids and the catalog has fixed height."""
-        from amon.ui.report import _filter_events, _event_catalog, _event_summary
+    def test_event_catalog_is_lazy(self, session_data):
+        """Asserts the catalogue lists all events as collapsed skeleton cards."""
+        import panel as pn
+
+        from amon.ui.report import _event_catalog, _event_summary, events_tab
         from amon.util.timefmt import format_offset_wall_time, monitoring_offset
 
         config, session_id, db = session_data
         events = db.list_events(session_id)
         session = db.get_session(session_id)
-        filtered = _filter_events(
-            events, "flicker", [], 0.0, "Start time (earliest first)"
-        )
-        assert filtered and all("flicker" in e["anomaly_id"] for e in filtered)
-
         calibration = float(session.get("calibration_seconds") or 0.0)
+
         label = _event_summary(events[0], session["started_at"], calibration)
         assert (
             f"{monitoring_offset(events[0]['start'], calibration):.1f}s" in label
@@ -128,14 +133,165 @@ class TestReportUi:
 
         catalogue = _event_catalog(
             events,
-            "",
-            [],
-            0.0,
-            "Start time (earliest first)",
+            session["started_at"],
+            calibration,
+            config=config,
+            session_id=session_id,
+        )
+        # Page scrolls; catalogue itself is not a fixed-height nested scroller.
+        assert catalogue.height is None
+        assert catalogue.scroll is False
+        # header markdown + card list
+        card_list = catalogue[1]
+        assert len(card_list) == len(events)
+        from amon.ui.report import LazyAnomalyCard
+
+        assert all(isinstance(card, LazyAnomalyCard) for card in card_list)
+        assert all(card.collapsed for card in card_list)
+        # Collapsed headers stay dark text, not the red plot accent.
+        assert card_list[0][0].styles["color"] == "#212121"
+        # Bodies stay skeletons until opened — no eager Image panes.
+        for card in card_list:
+            assert not any(isinstance(pane, pn.pane.Image) for pane in card.select())
+
+        tab = events_tab(
+            config,
+            session_id,
+            events,
             session["started_at"],
             calibration,
         )
-        assert catalogue.height == 680
+        # Catalogue only — no CSV export button or filter widgets on this tab.
+        assert not any(
+            isinstance(widget, pn.widgets.Button)
+            and "csv" in (getattr(widget, "name", "") or "").lower()
+            for widget in tab.select()
+        )
+        assert not any(
+            isinstance(widget, (pn.widgets.TextInput, pn.widgets.MultiChoice, pn.widgets.FloatSlider))
+            for widget in tab.select()
+        )
+
+    def test_expanded_plot_uses_measured_series(self, session_data):
+        """Plots the live measurement against the calibrated value ± tolerance."""
+        import panel as pn
+
+        from amon.ui.plots import intensity_figure, measurement_plot
+        from amon.ui.report import event_detail
+        from amon.util.timefmt import monitoring_offset
+
+        config, session_id, db = session_data
+        del config
+        session = db.get_session(session_id)
+        calibration = db.get_calibration(session_id)
+        events = db.list_events(session_id)
+        assert events
+        calib_s = float(session.get("calibration_seconds") or 0.0)
+
+        saw_contrast = False
+        saw_noise = False
+        for event in events:
+            block = (event.get("metadata") or {}).get("measurement") or {}
+            assert "baseline" in block and "tolerance" in block
+            assert len(block["timeline"]) >= 2
+            levels = measurement_plot(event, calib_s)
+            assert levels is not None
+            sign = 1.0 if levels["threshold"] >= block["baseline"] else -1.0
+            assert levels["baseline"] == pytest.approx(block["baseline"])
+            assert levels["threshold"] == pytest.approx(
+                block["baseline"] + sign * block["tolerance"]
+            )
+            fig = intensity_figure(
+                event,
+                calibration_seconds=calib_s,
+                calibration=calibration,
+            )
+            legend = next(obj for obj in fig.above if obj.__class__.__name__ == "Legend")
+            labels = [item.label.value for item in legend.items]
+            assert labels[0] == "intensity"
+            assert labels[-2:] == [
+                "calibrated baseline",
+                "threshold (baseline+tolerance)",
+            ]
+            stored_spans = (event.get("metadata") or {}).get("suppressed") or []
+            if stored_spans:
+                assert "suppressed by other anomalies" in labels
+            series = next(
+                item.renderers[0].data_source.data
+                for item in legend.items
+                if item.label.value == "intensity"
+            )
+            assert min(series["x"]) < levels["start"]
+            spans = [
+                obj.location for obj in fig.center if obj.__class__.__name__ == "Span"
+            ]
+            assert sorted(spans) == pytest.approx([levels["start"], levels["end"]])
+            inside = [
+                y
+                for x, y in zip(series["x"], series["y"])
+                if levels["start"] - 1e-6 <= x <= levels["end"] + 1e-6
+            ]
+            assert inside
+            if levels["threshold"] >= levels["baseline"]:
+                assert max(inside) >= levels["threshold"] - 1e-3
+            else:
+                assert min(inside) <= levels["threshold"] + 1e-3
+
+            if event["anomaly_id"] == "temporal/contrast":
+                saw_contrast = True
+                assert levels["baseline"] == pytest.approx(
+                    event["metadata"]["baseline_std"], abs=0.02
+                )
+                assert levels["baseline"] > 5
+                assert max(series["y"]) > 5
+                assert levels["threshold"] < levels["baseline"]
+                assert max(series["x"]) > levels["end"]
+            if event["anomaly_id"] == "temporal/noise":
+                saw_noise = True
+                assert levels["baseline"] > 0.2
+                assert levels["threshold"] > levels["baseline"]
+                assert max(series["x"]) > levels["end"]
+
+        assert saw_contrast and saw_noise
+        carry = [
+            event
+            for event in events
+            if event["anomaly_id"] in {"hud/cam01/text", "spatial/distortion"}
+            and any(
+                span["end"] <= event["start"] + 1e-3
+                for span in (event.get("metadata") or {}).get("suppressed") or []
+            )
+        ]
+        assert carry, "a text or spatial event should keep its pre-open suppression span"
+        carried = carry[0]
+        carried_fig = intensity_figure(carried, calibration_seconds=calib_s)
+        carried_legend = next(
+            obj for obj in carried_fig.above if obj.__class__.__name__ == "Legend"
+        )
+        dashed = next(
+            item.renderers[0]
+            for item in carried_legend.items
+            if item.label.value == "suppressed by other anomalies"
+        )
+        assert dashed.glyph.line_dash != "solid"
+        dash_x = [
+            x
+            for x in dashed.data_source.data["x"]
+            if x == x  # drop NaN breaks
+        ]
+        start_x = monitoring_offset(carried["start"], calib_s)
+        assert min(dash_x) < start_x
+
+        sample = next(
+            event for event in events if event["anomaly_id"] == "temporal/noise"
+        )
+        detail = event_detail(sample, session["started_at"], calib_s, calibration)
+        plots = [pane for pane in detail.select() if isinstance(pane, pn.pane.Bokeh)]
+        images = [pane for pane in detail.select() if isinstance(pane, pn.pane.Image)]
+        assert len(plots) == 1
+        assert plots[0].sizing_mode == "stretch_width"
+        assert plots[0].object.sizing_mode == "stretch_width"
+        assert images and images[0].width == 480
 
     def test_empty_database_shows_message(self, tmp_path):
         """Asserts build_app still returns a template when the database is empty."""

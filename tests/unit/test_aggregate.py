@@ -277,3 +277,36 @@ class TestEventAggregator:
         assert "temporal/contrast" in opened
         assert "hud/cam01/blink" not in opened
         assert "hud/cam01/missing" not in opened
+
+    def test_suppression_span_ends_when_the_block_ends(self):
+        """The span is the frames the aggregator blocked, not linger added after the fact."""
+        agg = make_aggregator(
+            suppresses={"primary": ["secondary"]},
+            suppression_linger_seconds=1.0,
+            min_duration_seconds=0.4,
+            cooldown_seconds=0.5,
+        )
+        secondary_open = None
+        for i in range(40):
+            t = round(i * 0.1, 10)
+            primary = 5.0 if t <= 1.0 else 0.0
+            secondary = 5.0 if t <= 3.0 else 0.0
+            opened, _, _ = agg.update(
+                t,
+                {
+                    "primary": Reading(primary, 1.0, "det"),
+                    "secondary": Reading(secondary, 1.0, "det"),
+                },
+            )
+            if "secondary" in opened:
+                secondary_open = t
+            closed = agg.pop_closed_suppression_spans()
+            if secondary_open is not None and "secondary" in closed:
+                span = closed["secondary"][-1]
+                assert span["suppressor"] == "primary"
+                assert span["start"] == pytest.approx(0.0)
+                assert span["end"] == pytest.approx(2.0)
+                assert secondary_open - span["end"] == pytest.approx(0.1)
+                assert agg.open_suppression("secondary") is None
+                return
+        raise AssertionError("secondary never opened after its suppression span")

@@ -165,6 +165,9 @@ class SpatialDetector(Detector):
         )
 
         jitter = [self._calculate_keypoint_displacement(g) for g in samples]
+        self._calibrated = {
+            DISTORTION: float(np.median(jitter)) if jitter else 0.0,
+        }
         thresholds = {
             DISTORTION: robust_threshold(
                 jitter,
@@ -182,9 +185,11 @@ class SpatialDetector(Detector):
     def _detect(self, frame: Frame) -> Dict[str, float]:
         gray = cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)
         self._set_frame_width(gray)
-        return {
-            DISTORTION: self._calculate_keypoint_displacement(gray, record_regions=True)
-        }
+        displacement = self._calculate_keypoint_displacement(
+            gray, record_regions=True
+        )
+        self._measurements = {DISTORTION: displacement}
+        return {DISTORTION: displacement}
 
     def _calculate_keypoint_displacement(
         self, gray: np.ndarray, record_regions: bool = False

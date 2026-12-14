@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import signal
+import time
 from collections import deque
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -44,6 +45,31 @@ from amon.sources import VideoSource, source_label
 from amon.runtime.worker import BackgroundWorker
 
 log = logging.getLogger("amon.runtime.pipeline")
+
+
+def _compact_series(
+    series: List[Tuple[float, float]],
+    start: float,
+    end: float,
+    limit: int = 800,
+) -> List[Tuple[float, float]]:
+    """Keep a plottable series, including the samples that show the crossings."""
+    if len(series) <= limit:
+        return list(series)
+    stride = max(1, len(series) // (limit - 8))
+    chosen = set(range(0, len(series), stride))
+    chosen.add(0)
+    chosen.add(len(series) - 1)
+    before = [i for i, (t, _) in enumerate(series) if t < start]
+    after = [i for i, (t, _) in enumerate(series) if t > end]
+    if before:
+        chosen.add(before[-1])
+    if after:
+        chosen.add(after[0])
+    values = [v for _, v in series]
+    chosen.add(values.index(min(values)))
+    chosen.add(values.index(max(values)))
+    return [series[i] for i in sorted(chosen)]
 
 
 def _install_terminate_as_interrupt():
@@ -82,6 +108,9 @@ def _preprocessing_scale(config: dict):
 CALIBRATION_CLIP_SECONDS = 2.0
 
 #: How often ongoing events are refreshed in the DB for live report views.
+#: Measured in wall-clock seconds (not video timestamps) so non-realtime
+#: file playback — which can run many times faster than the GIF worker —
+#: does not flood the bounded background queue with open refreshes.
 OPEN_SYNC_INTERVAL_SECONDS = 1.0
 
 
@@ -123,11 +152,23 @@ class Pipeline:
         self._clips: Dict[str, List[Tuple[float, np.ndarray]]] = {}
         self._region_timelines: Dict[str, List[Tuple[float, list]]] = {}
         self._enrichment: Dict[str, Tuple[dict, list]] = {}
-        self._last_open_sync = 0.0
+        self._last_open_sync = time.monotonic()
         self._max_clip_frames: int = 0  # set once fps is known in run()
         self._clip_interval = 0.0
         self._worker_check_counter = 0
         self._frame_size: Optional[Tuple[int, int]] = None  # (width, height)
+        # Per-channel measured samples (physical scale) kept for the plot's
+        # lead-in, plus the series of each event that is still open.
+        self._measure_history: Dict[str, deque] = {}
+        self._plot_open: Dict[str, List[Tuple[float, float]]] = {}
+        self._prev_frame_t: Optional[float] = None
+        # Measured samples while a suppression span is open, spans already
+        # tied to the current event, and events whose post-end block is
+        # still being recorded.
+        self._suppress_trace: Dict[str, List[Tuple[float, float]]] = {}
+        self._event_spans: Dict[str, List[dict]] = {}
+        self._deferred: Dict[str, dict] = {}
+        self._closed_this_frame: Dict[str, List[dict]] = {}
 
     def run(self, max_frames: Optional[int] = None, stop=None) -> str:
         """Process the stream until it ends; returns the session ID."""
@@ -204,9 +245,11 @@ class Pipeline:
                     if not calibrated:
                         for detector in self.detectors:
                             detector.process(frame)
+                        self._prev_frame_t = frame.timestamp
                         continue
 
                     self._monitor_frame(frame, ring, worker, fps)
+                    self._prev_frame_t = frame.timestamp
             except KeyboardInterrupt:
                 # Ctrl-C / SIGTERM: leave the loop, then close open anomalies
                 # the same way end-of-stream does.  A second interrupt during
@@ -246,10 +289,15 @@ class Pipeline:
             self._clips.pop(anomaly_id, None)
             self._region_timelines.pop(anomaly_id, None)
             self._enrichment.pop(anomaly_id, None)
+            self._plot_open.pop(anomaly_id, None)
+            self._event_spans.pop(anomaly_id, None)
+            self._suppress_trace.pop(anomaly_id, None)
+            self._deferred.pop(anomaly_id, None)
             self._forget_dynamic_channel(anomaly_id)
             worker.submit_discard(anomaly_id)
         for event in closed_at_end:
             self._finalize_event(event, worker, fps)
+        self._flush_deferred(worker, fps)
 
     def _ensure_worker_alive(self, worker: BackgroundWorker) -> None:
         """Fail fast if the background process died (otherwise the queue fills)."""
@@ -324,7 +372,9 @@ class Pipeline:
                 )
                 self._detector_of.setdefault(anomaly_id, detector)
 
+        self._record_frame_measurements(frame.timestamp)
         opened, closed, discarded = self.aggregator.update(frame.timestamp, readings)
+        self._note_suppression(frame.timestamp)
         if opened or closed or discarded:
             log.debug(
                 "t=%.3fs aggregation: opened=%s closed=%s discarded=%s",
@@ -338,10 +388,15 @@ class Pipeline:
             self._clips.pop(anomaly_id, None)
             self._region_timelines.pop(anomaly_id, None)
             self._enrichment.pop(anomaly_id, None)
+            self._plot_open.pop(anomaly_id, None)
+            self._event_spans.pop(anomaly_id, None)
+            self._suppress_trace.pop(anomaly_id, None)
             self._forget_dynamic_channel(anomaly_id)
             worker.submit_discard(anomaly_id)
 
         for anomaly_id in opened:
+            self._seed_plot(anomaly_id)
+            self._attach_carry(anomaly_id, frame.timestamp)
             detector = self._detector_of[anomaly_id]
             boxes = [list(box) for box in detector.regions(anomaly_id)]
             self._enrichment[anomaly_id] = (detector.metadata(anomaly_id), boxes)
@@ -361,11 +416,12 @@ class Pipeline:
         for anomaly_id in list(self._clips):
             self._refresh_enrichment(anomaly_id)
 
-        if frame.timestamp - self._last_open_sync >= OPEN_SYNC_INTERVAL_SECONDS:
+        now = time.monotonic()
+        if now - self._last_open_sync >= OPEN_SYNC_INTERVAL_SECONDS:
             for anomaly_id in self.aggregator.peek_open():
                 if anomaly_id not in opened:
                     self._publish_open(anomaly_id, worker)
-            self._last_open_sync = frame.timestamp
+            self._last_open_sync = now
 
         for anomaly_id, clip in self._clips.items():
             if (
@@ -384,7 +440,8 @@ class Pipeline:
                 )
 
         for event in closed:
-            self._finalize_event(event, worker, fps)
+            self._finalize_event(event, worker, fps, frame.timestamp)
+        self._advance_deferred(frame.timestamp, worker, fps)
 
     def _refresh_enrichment(self, anomaly_id: str) -> None:
         """Update metadata/regions from the live detector (keep last boxes on gaps)."""
@@ -412,6 +469,243 @@ class Pipeline:
                 break
         return out
 
+    def _plot_context_seconds(self) -> float:
+        """Seconds of measured samples kept before an event and after it ends."""
+        cooldown = float(self.config.get("aggregation", {}).get("cooldown_seconds", 1.0))
+        return max(self._lead, cooldown, 1.0)
+
+    def _calibrated_baseline(self, anomaly_id: str) -> Optional[float]:
+        detector = self._detector_of.get(anomaly_id)
+        if detector is None:
+            return None
+        values = detector.calibrated_values()
+        if anomaly_id not in values:
+            return None
+        return float(values[anomaly_id])
+
+    def _record_frame_measurements(self, timestamp: float) -> None:
+        """Append this frame's physical measurement for every live channel."""
+        reported: Dict[str, float] = {}
+        for detector in self.detectors:
+            for anomaly_id, value in detector.measurements().items():
+                reported[anomaly_id] = float(value)
+        for anomaly_id in self._plot_open:
+            if anomaly_id not in reported:
+                baseline = self._calibrated_baseline(anomaly_id)
+                if baseline is not None:
+                    reported[anomaly_id] = baseline
+        context = self._plot_context_seconds()
+        cutoff = timestamp - context - 0.5
+        for anomaly_id, value in reported.items():
+            ring = self._measure_history.setdefault(anomaly_id, deque())
+            ring.append((timestamp, value))
+            while ring and ring[0][0] < cutoff:
+                ring.popleft()
+            series = self._plot_open.get(anomaly_id)
+            if series is not None:
+                series.append((timestamp, value))
+
+    def _seed_plot(self, anomaly_id: str) -> None:
+        """Start an event series with the measured lead-in already in hand."""
+        event = self.aggregator.peek_open().get(anomaly_id)
+        start = float(event.start) if event is not None else 0.0
+        context = self._plot_context_seconds()
+        hist = self._measure_history.get(anomaly_id, ())
+        series = [(t, v) for t, v in hist if t >= start - context - 1e-9]
+        if not any(t < start - 1e-6 for t, _ in series):
+            baseline = self._calibrated_baseline(anomaly_id)
+            if baseline is not None:
+                lead_t = start - context
+                prev = self._prev_frame_t
+                if prev is not None and lead_t < prev < start - 1e-6:
+                    series.insert(0, (prev, baseline))
+                if not series or series[0][0] > lead_t + 1e-6:
+                    series.insert(0, (lead_t, baseline))
+        self._plot_open[anomaly_id] = series
+
+    def _measurement_block(
+        self,
+        anomaly_id: str,
+        series: List[Tuple[float, float]],
+        start: float,
+        end: float,
+    ) -> Optional[dict]:
+        if not series:
+            return None
+        baseline = self._calibrated_baseline(anomaly_id)
+        detector = self._detector_of.get(anomaly_id)
+        if baseline is None or detector is None:
+            return None
+        compact = _compact_series(series, start, end)
+        return {
+            "baseline": baseline,
+            "tolerance": abs(float(detector.measurement_tolerance(anomaly_id))),
+            "timeline": [[round(t, 4), round(v, 6)] for t, v in compact],
+        }
+
+    def _frame_gap(self, timestamp: float) -> float:
+        if self._prev_frame_t is None:
+            return 0.05
+        gap = float(timestamp) - float(self._prev_frame_t)
+        return gap if gap > 1e-6 else 0.05
+
+    def _contiguous(self, earlier_end: float, later_start: float, gap: float) -> bool:
+        delta = later_start - earlier_end
+        return -1e-6 <= delta <= gap * 1.51
+
+    def _latest_measurement(
+        self, anomaly_id: str, timestamp: float
+    ) -> Optional[float]:
+        ring = self._measure_history.get(anomaly_id)
+        if not ring:
+            return None
+        ts, value = ring[-1]
+        if abs(ts - timestamp) > 1e-6:
+            return None
+        return float(value)
+
+    @staticmethod
+    def _merge_times(
+        series: List[Tuple[float, float]], extra: List[Tuple[float, float]]
+    ) -> List[Tuple[float, float]]:
+        by_time = {t: v for t, v in series}
+        for t, v in extra:
+            by_time.setdefault(t, v)
+        return sorted(by_time.items())
+
+    @staticmethod
+    def _has_span(spans: List[dict], span: dict) -> bool:
+        return any(
+            abs(float(item["start"]) - float(span["start"])) < 1e-6
+            and abs(float(item["end"]) - float(span["end"])) < 1e-6
+            and item.get("suppressor") == span.get("suppressor")
+            for item in spans
+        )
+
+    @staticmethod
+    def _span_payload(spans: List[dict]) -> List[dict]:
+        return [
+            {
+                "start": round(float(span["start"]), 4),
+                "end": round(float(span["end"]), 4),
+                "suppressor": span["suppressor"],
+            }
+            for span in spans
+        ]
+
+    def _note_suppression(self, timestamp: float) -> None:
+        """Keep measured samples for spans the aggregator just computed."""
+        closed = self.aggregator.pop_closed_suppression_spans()
+        open_spans = self.aggregator.open_suppressions()
+        for anomaly_id, spans in closed.items():
+            trace = self._suppress_trace.get(anomaly_id, [])
+            for span in spans:
+                span["samples"] = [
+                    (ts, value)
+                    for ts, value in trace
+                    if span["start"] - 1e-9 <= ts <= span["end"] + 1e-9
+                ]
+            if anomaly_id not in open_spans:
+                self._suppress_trace.pop(anomaly_id, None)
+            else:
+                start = open_spans[anomaly_id]["start"]
+                self._suppress_trace[anomaly_id] = [
+                    (ts, value) for ts, value in trace if ts >= start - 1e-9
+                ]
+        for anomaly_id, span in open_spans.items():
+            value = self._latest_measurement(anomaly_id, timestamp)
+            if value is None:
+                continue
+            trace = self._suppress_trace.setdefault(anomaly_id, [])
+            if not trace or trace[-1][0] != timestamp:
+                trace.append((timestamp, value))
+            deferred = self._deferred.get(anomaly_id)
+            if deferred is not None:
+                series = deferred["series"]
+                if not series or series[-1][0] != timestamp:
+                    series.append((timestamp, value))
+        self._closed_this_frame = closed
+
+    def _chain_before(
+        self, spans: List[dict], event_start: float, gap: float
+    ) -> List[dict]:
+        chosen: List[dict] = []
+        cursor = event_start
+        for span in sorted(spans, key=lambda item: item["end"], reverse=True):
+            if self._contiguous(float(span["end"]), cursor, gap):
+                chosen.append(span)
+                cursor = float(span["start"])
+        return chosen
+
+    def _attach_carry(self, anomaly_id: str, timestamp: float) -> None:
+        """Prepend the suppressed stretch that ended as this event opened."""
+        event = self.aggregator.peek_open().get(anomaly_id)
+        if event is None:
+            return
+        gap = self._frame_gap(timestamp)
+        spans = self._chain_before(
+            self._closed_this_frame.get(anomaly_id, []), event.start, gap
+        )
+        if not spans:
+            return
+        series = self._plot_open.get(anomaly_id)
+        if series is None:
+            return
+        stored = self._event_spans.setdefault(anomaly_id, [])
+        extra: List[Tuple[float, float]] = []
+        for span in spans:
+            if not self._has_span(stored, span):
+                stored.append(span)
+            extra.extend(span.get("samples") or [])
+        self._plot_open[anomaly_id] = self._merge_times(series, extra)
+
+    def _absorb_post_spans(
+        self,
+        event: AnomalyEvent,
+        series: List[Tuple[float, float]],
+        spans: List[dict],
+        gap: float,
+    ) -> List[Tuple[float, float]]:
+        """Keep a block that started as this event stopped firing and is suppression."""
+        extra: List[Tuple[float, float]] = []
+        for span in self._closed_this_frame.get(event.anomaly_id, []):
+            if span["start"] < event.end - gap * 1.51:
+                continue
+            if span["end"] < event.end - 1e-9:
+                continue
+            if not self._has_span(spans, span):
+                spans.append(span)
+            extra.extend(span.get("samples") or [])
+        return self._merge_times(series, extra)
+
+    def _metadata_with_measurement(
+        self,
+        anomaly_id: str,
+        metadata: dict,
+        start: float,
+        end: float,
+        *,
+        keep: bool,
+        series: Optional[List[Tuple[float, float]]] = None,
+        spans: Optional[List[dict]] = None,
+    ) -> dict:
+        if series is None:
+            if keep:
+                series = list(self._plot_open.get(anomaly_id) or [])
+            else:
+                series = list(self._plot_open.pop(anomaly_id, []) or [])
+        if spans is None:
+            spans = list(self._event_spans.get(anomaly_id) or [])
+            if not keep:
+                self._event_spans.pop(anomaly_id, None)
+        merged = dict(metadata or {})
+        block = self._measurement_block(anomaly_id, series, start, end)
+        if block:
+            merged["measurement"] = block
+        if spans:
+            merged["suppressed"] = self._span_payload(spans)
+        return merged
+
     def _publish_open(self, anomaly_id: str, worker: BackgroundWorker) -> None:
         """Persist / refresh an ongoing event so live reports can show it."""
         snapshots = self.aggregator.peek_open()
@@ -419,7 +713,9 @@ class Pipeline:
         if event is None:
             return
         metadata, regions = self._enrichment.get(anomaly_id, ({}, []))
-        event.metadata = metadata
+        event.metadata = self._metadata_with_measurement(
+            anomaly_id, metadata, event.start, event.end or event.start, keep=True
+        )
         event.regions = regions
         worker.submit_open(event)
 
@@ -429,13 +725,119 @@ class Pipeline:
             self._detector_of.pop(anomaly_id, None)
 
     def _finalize_event(
-        self, event: AnomalyEvent, worker: BackgroundWorker, fps: float
+        self,
+        event: AnomalyEvent,
+        worker: BackgroundWorker,
+        fps: float,
+        timestamp: Optional[float] = None,
     ) -> None:
-        metadata, regions = self._enrichment.pop(event.anomaly_id, ({}, []))
-        event.metadata = metadata
+        anomaly_id = event.anomaly_id
+        metadata, regions = self._enrichment.pop(anomaly_id, ({}, []))
+        spans = list(self._event_spans.pop(anomaly_id, []))
+        series = list(self._plot_open.pop(anomaly_id, []) or [])
+        gap = self._frame_gap(timestamp if timestamp is not None else event.end)
+        series = self._absorb_post_spans(event, series, spans, gap)
+        clip = self._clips.pop(anomaly_id, [])
+        region_timeline = self._region_timelines.pop(anomaly_id, [])
+        open_span = self.aggregator.open_suppression(anomaly_id)
+        if open_span is not None and open_span["start"] >= event.end - gap * 1.51:
+            self._deferred[anomaly_id] = {
+                "event": event,
+                "metadata": metadata,
+                "regions": regions,
+                "series": series,
+                "spans": spans,
+                "clip": clip,
+                "fps": fps,
+                "region_timeline": region_timeline,
+            }
+            return
+        self._emit_event(
+            event, metadata, regions, series, spans, clip, region_timeline, worker, fps
+        )
+
+    def _advance_deferred(
+        self, timestamp: float, worker: BackgroundWorker, fps: float
+    ) -> None:
+        for anomaly_id in list(self._deferred):
+            item = self._deferred[anomaly_id]
+            event = item["event"]
+            gap = self._frame_gap(timestamp)
+            item["series"] = self._absorb_post_spans(
+                event, item["series"], item["spans"], gap
+            )
+            open_span = self.aggregator.open_suppression(anomaly_id)
+            if (
+                open_span is not None
+                and open_span["start"] >= event.end - gap * 1.51
+            ):
+                continue
+            self._deferred.pop(anomaly_id)
+            self._emit_event(
+                event,
+                item["metadata"],
+                item["regions"],
+                item["series"],
+                item["spans"],
+                item["clip"],
+                item["region_timeline"],
+                worker,
+                fps,
+            )
+
+    def _flush_deferred(self, worker: BackgroundWorker, fps: float) -> None:
+        """Write events whose suppression block was still open at stream end."""
+        for anomaly_id in list(self._deferred):
+            item = self._deferred.pop(anomaly_id)
+            event = item["event"]
+            open_span = self.aggregator.open_suppression(anomaly_id)
+            if open_span is not None and open_span["start"] >= event.end - 1e-6:
+                trace = self._suppress_trace.get(anomaly_id, [])
+                open_span = dict(open_span)
+                open_span["samples"] = [
+                    (ts, value)
+                    for ts, value in trace
+                    if ts >= open_span["start"] - 1e-9
+                ]
+                if not self._has_span(item["spans"], open_span):
+                    item["spans"].append(open_span)
+                item["series"] = self._merge_times(
+                    item["series"], open_span["samples"]
+                )
+            self._emit_event(
+                event,
+                item["metadata"],
+                item["regions"],
+                item["series"],
+                item["spans"],
+                item["clip"],
+                item["region_timeline"],
+                worker,
+                fps,
+            )
+
+    def _emit_event(
+        self,
+        event: AnomalyEvent,
+        metadata: dict,
+        regions: list,
+        series: List[Tuple[float, float]],
+        spans: List[dict],
+        clip: list,
+        region_timeline: list,
+        worker: BackgroundWorker,
+        fps: float,
+    ) -> None:
+        event.metadata = self._metadata_with_measurement(
+            event.anomaly_id,
+            metadata,
+            event.start,
+            event.end,
+            keep=False,
+            series=series,
+            spans=spans,
+        )
         event.regions = regions
-        clip = self._clips.pop(event.anomaly_id, [])
-        region_timeline = self._region_timelines.pop(event.anomaly_id, [])
         worker.submit_event(event, clip, fps, region_timeline=region_timeline)
         self._forget_dynamic_channel(event.anomaly_id)
         log.info(
@@ -451,6 +853,6 @@ class Pipeline:
             event.anomaly_id,
             event.threshold,
             len(clip),
-            sorted(metadata.keys()),
+            sorted(event.metadata.keys()),
             len(regions),
         )

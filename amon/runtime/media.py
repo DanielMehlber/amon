@@ -112,27 +112,60 @@ def write_event_gif(
 
 
 
+# Cap height of FONT_HERSHEY_SIMPLEX at scale 1 (cv2.getTextSize).
+_SIMPLEX_UNIT_PX = 27.0
+# Label height, box stroke and keypoint radius as a fraction of the frame's
+# shorter side. A fixed pixel size is huge on a small feed and, once a large
+# feed is shown at the report's display width, too small to read.
+_LABEL_FRACTION = 0.032
+_STROKE_FRACTION = 0.0035
+_KEYPOINT_FRACTION = 0.007
+
+
+def _overlay_style(image: np.ndarray) -> Tuple[float, int, int]:
+    """Font scale, stroke thickness and keypoint radius for this frame."""
+    short = max(1, min(int(image.shape[0]), int(image.shape[1])))
+    label_px = _LABEL_FRACTION * short
+    font_scale = label_px / _SIMPLEX_UNIT_PX
+    thickness = max(1, int(round(_STROKE_FRACTION * short)))
+    radius = max(1, int(round(_KEYPOINT_FRACTION * short)))
+    return font_scale, thickness, radius
+
+
 def annotate_calibration(image: np.ndarray, annotations: dict) -> np.ndarray:
-    """Draw keypoints, HUD boxes, texts and blink frequencies on a frame."""
+    """Draw keypoints, HUD boxes, texts and blink frequencies on a frame.
+
+    Stroke, type and keypoint size stay a constant fraction of the frame,
+    so a small feed and a large one read the same way when displayed.
+    """
     canvas = image.copy()
+    font_scale, thickness, radius = _overlay_style(canvas)
     for x, y in annotations.get("keypoints", []):
-        cv2.circle(canvas, (int(x), int(y)), 2, KEYPOINT, -1)
+        cv2.circle(canvas, (int(x), int(y)), radius, KEYPOINT, -1, cv2.LINE_AA)
     for element in annotations.get("hud_elements", []):
-        x, y, w, h = element["box"]
-        _draw_box(canvas, (x, y, w, h), HUD_BOX)
+        x, y, w, h = [int(v) for v in element["box"]]
+        _draw_box(canvas, (x, y, w, h), HUD_BOX, thickness)
         blink = element.get("blink_hz", 0)
         label = f"{element.get('text') or element['id']}" + (
             f" @ {blink:g} Hz" if blink else ""
         )
-        text_y = y + h + 14 if y < 20 else y - 6
+        (_text_w, text_h), _baseline = cv2.getTextSize(
+            label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness
+        )
+        gap = max(1, int(round(text_h * 0.35)))
+        margin = max(2, thickness)
+        if y < text_h + gap:
+            text_y = min(canvas.shape[0] - gap, y + h + text_h + gap)
+        else:
+            text_y = y - gap
         cv2.putText(
             canvas,
             label,
-            (max(2, x - 2), text_y),
+            (max(margin, x - margin), text_y),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.4,
+            font_scale,
             HUD_BOX,
-            1,
+            thickness,
             cv2.LINE_AA,
         )
     return canvas
@@ -151,6 +184,11 @@ def write_calibration_gif(
     return write_gif(rendered, path, min(gif_fps, fps))
 
 
-def _draw_box(canvas: np.ndarray, box: Box, color: Tuple[int, int, int]) -> None:
+def _draw_box(
+    canvas: np.ndarray,
+    box: Box,
+    color: Tuple[int, int, int],
+    thickness: int = 1,
+) -> None:
     x, y, w, h = [int(v) for v in box]
-    cv2.rectangle(canvas, (x, y), (x + w, y + h), color, 1)
+    cv2.rectangle(canvas, (x, y), (x + w, y + h), color, thickness)

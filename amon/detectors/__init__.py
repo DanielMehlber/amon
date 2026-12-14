@@ -103,6 +103,10 @@ class Detector(ABC):
         self.config = flatten_detector_config(merged)
         self.mode = "calibration"
         self._thresholds: Dict[str, float] = {}
+        # Last frame's physical measurement, and the calibrated center of that
+        # measurement. Detection scores may be a deviation of these.
+        self._measurements: Dict[str, float] = {}
+        self._calibrated: Dict[str, float] = {}
 
     @classmethod
     def default_config(cls) -> dict:
@@ -135,6 +139,27 @@ class Detector(ABC):
     def thresholds(self) -> Dict[str, float]:
         """Calibrated per-anomaly thresholds (valid after calibration)."""
         return dict(self._thresholds)
+
+    def measurements(self) -> Dict[str, float]:
+        """Last frame's measured quantity per channel, on its physical scale."""
+        return dict(self._measurements)
+
+    def calibrated_values(self) -> Dict[str, float]:
+        """Calibrated center of each measurement (valid after calibration)."""
+        return dict(self._calibrated)
+
+    def measurement_tolerance(self, anomaly_id: str) -> float:
+        """Positive margin on the measurement scale.
+
+        Default assumes the detection score *is* the measurement, so the
+        margin is the detection threshold minus the calibrated value.
+        Channels whose score is a deviation of the measurement override this.
+        """
+        baseline = self._calibrated.get(anomaly_id)
+        threshold = self._thresholds.get(anomaly_id)
+        if baseline is None or threshold is None:
+            return 0.0
+        return abs(float(threshold) - float(baseline))
 
     def metadata(self, anomaly_id: str) -> dict:
         """Static, JSON-serialisable metadata describing an anomaly."""

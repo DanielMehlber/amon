@@ -352,6 +352,12 @@ class HudDetector(Detector):
                 toggle_rate_changes.append(toggle_rate_change)
 
         eid = element.element_id
+        self._calibrated[f"hud/{eid}/text"] = (
+            float(np.median(text_distances)) if text_distances else 0.0
+        )
+        self._calibrated[f"hud/{eid}/size"] = float(element.area)
+        self._calibrated[f"hud/{eid}/blink"] = float(element.toggle_rate)
+        self._calibrated[f"hud/{eid}/missing"] = 0.0
         return {
             f"hud/{eid}/text": robust_threshold(
                 text_distances, float(self.config["sigma_k"]), self.config["text_floor"]
@@ -389,6 +395,27 @@ class HudDetector(Detector):
             return min(base, element.toggle_rate * _BLINK_STOP_THRESHOLD_FRACTION)
         return base
 
+    def measurement_tolerance(self, anomaly_id: str) -> float:
+        """Margin on the plotted measurement, not on the detection score.
+
+        Size is a relative area change, so the margin is that fraction of
+        the calibrated area. Blink is an absolute toggle-rate difference.
+        Text, missing, and new are already on the measurement scale.
+        """
+        threshold = self._thresholds.get(anomaly_id)
+        if threshold is None and anomaly_id.endswith("/new"):
+            threshold = self._new_floor
+        if threshold is None:
+            return 0.0
+        threshold = float(threshold)
+        if anomaly_id.endswith("/size"):
+            area = float(self._calibrated.get(anomaly_id, 0.0))
+            return abs(area * threshold)
+        if anomaly_id.endswith("/blink"):
+            return abs(threshold)
+        baseline = float(self._calibrated.get(anomaly_id, 0.0))
+        return abs(threshold - baseline)
+
     # --- detection ------------------------------------------------------------
     def _detect(self, frame: Frame) -> Dict[str, float]:
         gray = cv2.cvtColor(frame.image, cv2.COLOR_BGR2GRAY)
@@ -397,6 +424,7 @@ class HudDetector(Detector):
         window = float(self.config["blink_window_seconds"])
 
         out: Dict[str, float] = {}
+        measured_now: Dict[str, float] = {}
         for eid, element in self._elements.items():
             measured = self._measure_hud_element_changes(
                 mask, gray, element, record_box=True
@@ -444,7 +472,28 @@ class HudDetector(Detector):
             out[f"hud/{eid}/blink"] = blink_change
             out[f"hud/{eid}/missing"] = missing
 
-        out.update(self._measure_new_text(mask, gray, frame.timestamp))
+            if visible and element.last_box is not None:
+                _, _, box_w, box_h = element.last_box
+                area = float(box_w * box_h)
+                text_value = float(text_dist)
+            else:
+                area = float(element.area)
+                text_value = float(self._calibrated.get(text_aid, 0.0))
+            if sliding_window_filled:
+                rate = float(self._get_toggle_rate(visibility))
+            else:
+                rate = float(element.toggle_rate)
+            measured_now[text_aid] = text_value
+            measured_now[f"hud/{eid}/size"] = area
+            measured_now[f"hud/{eid}/blink"] = rate
+            measured_now[f"hud/{eid}/missing"] = float(missing)
+
+        new_intensities = self._measure_new_text(mask, gray, frame.timestamp)
+        out.update(new_intensities)
+        for anomaly_id, value in new_intensities.items():
+            self._calibrated.setdefault(anomaly_id, 0.0)
+            measured_now[anomaly_id] = float(value)
+        self._measurements = measured_now
         return out
 
     def _measure_new_text(

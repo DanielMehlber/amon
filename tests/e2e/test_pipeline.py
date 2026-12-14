@@ -153,6 +153,20 @@ class TestEventDetection:
         ]
         assert len(text_hits) >= 1
 
+    def test_scheduled_hud_missing_is_reported(self, db_events):
+        """Asserts the hud_missing window yields hud/stat01/missing."""
+        _, _, events = db_events
+        start, end = next((s, e) for k, s, e in SCHEDULE if k == "hud_missing")
+        hits = [
+            e
+            for e in events
+            if matches(e["anomaly_id"], "hud/*/missing")
+            and abs(e["start"] - start) <= START_TOLERANCE
+            and abs(e["end"] - end) <= END_TOLERANCE
+        ]
+        assert len(hits) >= 1
+        assert any(e["anomaly_id"] == "hud/stat01/missing" for e in hits)
+
     def test_no_unexpected_events(self, db_events):
         """Asserts that every persisted event falls within a scheduled or known side-effect window."""
         _, _, events = db_events
